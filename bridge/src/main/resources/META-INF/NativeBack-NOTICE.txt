@@ -1,0 +1,102 @@
+NativeBack • Third-party notices
+
+Design reference for the optional liquid glass back indicator
+HyperLight by KiminonawaResa, liquid glass contribution credited to Aymon
+https://github.com/KiminonawaResa/HyperLight
+https://github.com/KiminonawaResa/HyperLight/blob/main/HyperLight%20SFG%20API/SOFT_GLASS_API.md
+NativeBack uses the documented SFG v1 external-view tag. The Android
+RenderNode backdrop, AGSL lens and highlights are independent implementations.
+No HyperLight shader, source, library, application or assets are bundled.
+
+Miuix Compose 0.9.5-rc08
+Copyright 2026, compose-miuix-ui contributors
+https://github.com/compose-miuix-ui/miuix/releases/tag/v0.9.5-rc08
+UI, core, preference, nav, glass, material, blur, squircle and variable symbols
+https://central.sonatype.com/artifact/top.yukonga.miuix.kmp/miuix-glass-android/0.9.5-rc08
+Apache License 2.0. The settings, application picker, confirmation and
+notices screens use the library's unmodified Android components.
+
+AndroidX Activity Compose, Compose UI, runtime and foundation, Window,
+Lifecycle and supporting AndroidX libraries
+Copyright The Android Open Source Project, Apache License 2.0
+https://developer.android.com/jetpack/androidx
+
+JetBrains Compose Multiplatform and kotlinx.coroutines
+Copyright JetBrains s.r.o. and contributors, Apache License 2.0
+https://github.com/JetBrains/compose-multiplatform
+https://github.com/Kotlin/kotlinx.coroutines
+See NativeBack-Apache-2.0.txt.
+
+libxposed service and interface 102.0.0
+libxposed contributors, Apache License 2.0
+https://github.com/libxposed/service
+The original service and interface class files and provider declaration
+are included. See NativeBack-Apache-2.0.txt for the license.
+No QQ, WeChat or other third-party application code is redistributed.
+
+Android 17 SystemUI and framework
+The Android Open Source Project, Apache License 2.0
+https://android.googlesource.com/platform/frameworks/base/+/94b4c163b7dfe5ce3607f7bb8456f9573f7de57d/
+See NativeBack-SystemUI-NOTICE.txt and NativeBack-Frameworks-NOTICE.txt.
+The framework notices are reproduced as supplied. Only notices for the
+components incorporated in this application apply.
+
+Modified for NativeBack
+BackPanel, BackPanelController and EdgePanelParams use a relocated package,
+platform resources, independent lifecycle and a gesture callback adapter.
+The proxy and setup checks in Recents are adapted for a local implementation.
+RecentsImplementation was relocated to avoid host class collisions.
+The input and back gesture adapters support one primary display.
+
+Android 17 Launcher3 and Quickstep
+The Android Open Source Project, Apache License 2.0
+https://android.googlesource.com/platform/packages/apps/Launcher3/+/c612e6ece389f21c40f8cb9cd9a4b44239f00009/
+The OverScroll utility was relocated. OverviewMotion adapts page selection,
+fling and dismissal rules for a phone. OverviewPager uses the overview task
+size and spacing resources, with a local implementation of the Android views.
+QuickstepProgress adapts swipe-up displacement and motion pause detection.
+RecentsLift, HomeAnimation, HomeMotion and HomeSurfaces adapt transition
+handling and return-to-home geometry for the local Shell and launcher.
+
+AndroidX DynamicAnimation 1.1.0
+Copyright (C) 2017 The Android Open Source Project
+Apache License 2.0
+Modified to use platform utilities and View methods in place of support APIs.
+https://developer.android.com/jetpack/androidx/releases/dynamicanimation
+
+Kotlin standard library for the JVM, 2.5.0
+Copyright 2010-2024 JetBrains s.r.o and respective authors and developers
+https://github.com/JetBrains/kotlin/tree/v2.5.0/license
+Apache License 2.0, including the applicable third-party attributions
+GWT collections, (C) 2007-08 Google Inc.
+Guava UnsignedLongs, (C) 2011 The Guava Authors
+JVM math functions derived from Boost, Copyright Eric Ford & Hubert Holin 2001.
+The Boost Software License is reproduced below.
+
+The Apache License 2.0 text is included in NativeBack-Apache-2.0.txt.
+For the Android NDK LLVM runtime see NativeBack-LLVM-NOTICE.txt.
+These notices describe their respective components only.
+
+Boost Software License - Version 1.0 - August 17th, 2003
+
+Permission is hereby granted, free of charge, to any person or organization
+obtaining a copy of the software and accompanying documentation covered by
+this license (the "Software") to use, reproduce, display, distribute,
+execute, and transmit the Software, and to prepare derivative works of the
+Software, and to permit third-parties to whom the Software is furnished to
+do so, all subject to the following:
+
+The copyright notices in the Software and this entire statement, including
+the above license grant, this restriction and the following disclaimer,
+must be included in all copies of the Software, in whole or in part, and
+all derivative works of the Software, unless such copies or derivative
+works are solely in the form of machine-executable object code generated by
+a source language processor.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. IN NO EVENT
+SHALL THE COPYRIGHT HOLDERS OR ANYONE DISTRIBUTING THE SOFTWARE BE LIABLE
+FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.

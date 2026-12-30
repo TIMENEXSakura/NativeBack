@@ -1,0 +1,68 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+def miuixVersion = '0.9.5-rc08'
+android {
+    namespace 'dev.local.nativeback'
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
+    defaultConfig {
+        applicationId 'dev.local.nativeback'
+        minSdk 34
+        targetSdk 36
+        ndk { abiFilters "arm64-v8a" }
+        versionCode 50
+        versionName '0.14.3'
+        buildConfigField 'String', 'MIUIX_VERSION', '"' + miuixVersion + '"'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            vcsInfo.include = false
+        }
+        debug {
+            // A separate UI-only process for on-device layout and motion checks.
+            applicationIdSuffix '.preview'
+        }
+    }
+    sourceSets {
+        main {
+            jniLibs.srcDirs = ['build/native']
+            java.srcDir 'src/springs/java'
+            kotlin.srcDir 'src/panel/kotlin'
+        }
+    }
+    packaging { jniLibs { useLegacyPackaging = false } }
+}
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.packaging.resources.excludes.add("META-INF/xposed/**")
+    }
+}
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21
+    }
+}
+dependencies {
+    for (artifact in ['miuix-ui', 'miuix-glass', 'miuix-nav', 'miuix-preference', 'miuix-blur', 'miuix-icons-symbol', 'miuix-squircle']) {
+        implementation "top.yukonga.miuix.kmp:$artifact:$miuixVersion"
+    }
+    implementation 'androidx.activity:activity-compose:1.13.1'
+    implementation 'androidx.compose.ui:ui:1.13.0'
+    implementation 'androidx.compose.foundation:foundation:1.13.0'
+    compileOnly 'io.github.libxposed:api:102.0.0'
+    implementation 'io.github.libxposed:service:102.0.0'
+    implementation 'io.github.libxposed:interface:102.0.0'
+    testImplementation 'junit:junit:4.13.2'
+}

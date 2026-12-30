@@ -1,0 +1,42 @@
+name: 使用问题
+description: 反馈手势、桌面动画、最近任务或设置界面的问题
+body:
+  - type: markdown
+    attributes:
+      value: |
+        这里的内容公开可见。请先隐去账号、通知、设备序列号和其他个人信息。无需上传完整系统日志。
+  - type: input
+    id: version
+    attributes:
+      label: NativeBack 版本
+      description: 在「关于」中查看
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 设备与环境
+      description: 请注明机型、Android 和系统版本、桌面名称及版本、框架版本。
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: 问题出现的位置
+      options:
+        - 应用内页面
+        - 从应用返回桌面
+        - 桌面主页或多任务
+        - 桌面设置
+        - 返回球外观
+        - NativeBack 设置
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: detail
+    attributes:
+      label: 复现步骤及实际表现
+      description: 请描述接管范围、强制接管及 AOSP 最近任务开关状态、手势起点、操作步骤、期望结果与实际结果。
+    validations:
+      required: true

@@ -1,0 +1,27 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <provider android:authorities="com.miui.home.launcher.bigicon.iconsize" />
+    </queries>
+    <application android:label="侧滑测试" android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:enableOnBackInvokedCallback="true" android:allowBackup="false">
+        <activity android:name=".Legacy" android:exported="true" android:taskAffinity="dev.local.backprobe.compat"
+            android:enableOnBackInvokedCallback="false" android:excludeFromRecents="true"/>
+        <activity android:name=".LegacyDetail" android:exported="false" android:enableOnBackInvokedCallback="false"/>
+        <activity android:name=".LegacyPanel" android:exported="false" android:enableOnBackInvokedCallback="false"/>
+        <activity android:name=".Demo" android:exported="true" android:excludeFromRecents="true"/>
+        <activity android:name=".Detail" android:exported="false" />
+        <activity android:name=".Observer" android:exported="false"
+            android:enableOnBackInvokedCallback="${observerOptIn}" />
+        <activity android:name=".Stock" android:taskAffinity="dev.local.backprobe.root"
+            android:exported="true" />
+        <activity android:name=".Root" android:taskAffinity="dev.local.backprobe.root"
+            android:excludeFromRecents="false" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <activity android:name=".Task" android:taskAffinity="dev.local.backprobe.other"
+            android:excludeFromRecents="true" android:exported="false" />
+    </application>
+</manifest>

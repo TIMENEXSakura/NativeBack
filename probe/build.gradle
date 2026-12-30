@@ -1,0 +1,18 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'dev.local.backprobe'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'dev.local.backprobe'
+        minSdk 35
+        targetSdk 36
+        versionCode 7
+        versionName '0.1.6'
+        // Build the exact same observer with an explicit manifest opt-out for A/B tests.
+        manifestPlaceholders.observerOptIn = !providers.gradleProperty("probeOptOut").map { it.toBoolean() }.getOrElse(false)
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

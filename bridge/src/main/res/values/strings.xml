@@ -1,0 +1,4 @@
+<resources>
+    <string name="title">原生预测性返回</string>
+    <string name="summary">启用 Android 17 预测性返回和圆形箭头，向小米桌面传递上滑与停留进度。可选择小米桌面动画、AOSP 最近任务，并为单个应用强制开启系统预测性返回。</string>
+</resources>

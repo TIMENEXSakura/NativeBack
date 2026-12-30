@@ -1,0 +1,39 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission android:name="${applicationId}.permission.READ_STATUS" android:protectionLevel="signature"/>
+    <uses-permission android:name="${applicationId}.permission.READ_STATUS"/>
+    <queries>
+        <package android:name="com.android.systemui"/>
+        <package android:name="com.miui.home"/>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
+    </queries>
+    <application android:name=".NativeBackApp" android:icon="@drawable/nativeback_icon" android:roundIcon="@drawable/nativeback_icon" android:label="@string/title" android:description="@string/summary"
+        android:allowBackup="false" android:hasCode="true" android:enableOnBackInvokedCallback="true">
+        <receiver android:name=".Stage$ForceV8" android:enabled="false" android:exported="false" />
+        <!-- No actions. Only the explicit per-user component state is used. -->
+        <receiver android:name=".Stage$TrialV4" android:enabled="false" android:exported="false" />
+        <receiver android:name=".Stage$VerifiedV4" android:enabled="false" android:exported="false" />
+        <receiver android:name=".Stage$MirrorV4" android:enabled="false" android:exported="false" />
+        <receiver android:name=".Stage$IndependentV5" android:enabled="false" android:exported="false" />
+        <receiver android:name=".Stage$OverviewV7" android:enabled="false" android:exported="false" />
+        <receiver android:name=".Stage$HomeV6" android:enabled="false" android:exported="false" />
+        <receiver android:name=".Stage$InteropV5" android:enabled="false" android:exported="false" />
+        <activity android:name=".SettingsActivity" android:label="@string/title"
+            android:exported="true" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS"/>
+            </intent-filter>
+        </activity>
+        <activity-alias android:name=".OpenSettings" android:enabled="true" android:exported="true"
+            android:targetActivity=".SettingsActivity" android:label="NativeBack">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+    </application>
+</manifest>

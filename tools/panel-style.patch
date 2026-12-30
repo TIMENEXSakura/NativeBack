@@ -1,0 +1,147 @@
+--- a/BackPanel.kt
++++ b/BackPanel.kt
+@@ -3,7 +3,11 @@
+ package dev.local.nativeback.panel
+ 
+ import android.content.Context
+-import android.content.res.Configuration
++import dev.local.nativeback.BallBlur
++import dev.local.nativeback.GlassDrop
++import dev.local.nativeback.GlassRim
++import dev.local.nativeback.GestureStyle
++import dev.local.nativeback.ballColors
+ import android.graphics.Canvas
+ import android.graphics.Paint
+ import android.graphics.Path
+@@ -148,30 +152,47 @@
+             if (DEBUG) field = value
+         }
+ 
++    private var style = GestureStyle.DEFAULT
++    private var glass: BallBlur? = null
++    private var drop: GlassDrop? = null
++    private val rim = GlassRim()
++    private var blurPixels = 0
++    private var scaleFactor = 1f
++    val lensFrames get() = drop?.backdropFrames ?: 0
++    val rimFrames get() = drop?.rimFrames ?: 0
++    var blurFrames = 0
++        private set
++
++    internal fun configure(snapshot: GestureStyle) {
++        style = snapshot
++        scaleFactor = snapshot.get(GestureStyle.Option.SIZE) * .01f
++        if (snapshot.liquid() && drop == null) drop = GlassDrop()
++        blurPixels = (snapshot.blurDp() * resources.displayMetrics.density).toInt()
++        if (blurPixels == 0) {
++            glass?.hide()
++            glass = null
++        } else if (glass == null) {
++            glass = BallBlur.attach(this)
++        }
++    }
++
++    override fun onVisibilityChanged(changedView: View, visibility: Int) {
++        super.onVisibilityChanged(changedView, visibility)
++        if (visibility != View.VISIBLE) glass?.hide()
++    }
++
++    override fun onDetachedFromWindow() {
++        glass?.hide()
++        glass = null
++        drop = null
++        super.onDetachedFromWindow()
++    }
++
+     internal fun updateArrowPaint(arrowThickness: Float) {
+         arrowPaint.strokeWidth = arrowThickness
+-
+-        val isDeviceInNightTheme =
+-            resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+-                Configuration.UI_MODE_NIGHT_YES
+-
+-        arrowPaint.color =
+-            context.getColor(
+-                if (isDeviceInNightTheme) {
+-                    android.R.color.system_on_secondary_container_dark
+-                } else {
+-                    android.R.color.system_on_secondary_fixed
+-                }
+-            )
+-
+-        arrowBackgroundPaint.color =
+-            context.getColor(
+-                if (isDeviceInNightTheme) {
+-                    android.R.color.system_secondary_container_dark
+-                } else {
+-                    android.R.color.system_secondary_fixed_dim
+-                }
+-            )
++        val colors = ballColors(context, style)
++        arrowPaint.color = colors.ink
++        arrowBackgroundPaint.color = colors.fill
+     }
+ 
+     inner class AnimatedFloat(
+@@ -278,6 +299,8 @@
+     }
+ 
+     init {
++        // Official HyperLight SFG v1 marker for independently managed views.
++        setTag(0x484C5347, true)
+         visibility = GONE
+         arrowPaint.apply {
+             style = Paint.Style.STROKE
+@@ -470,6 +493,10 @@
+         canvas.translate(horizontalTranslation.pos, height * 0.5f + verticalTranslation.pos)
+ 
+         canvas.scale(scale.pos, scale.pos, scalePivotX, 0f)
++        if (scaleFactor != 1f) canvas.scale(scaleFactor, scaleFactor, backgroundWidth * .5f, 0f)
++        val blurred = glass?.draw(canvas, backgroundWidth, halfHeight, edgeCorner, farCorner,
++            blurPixels, backgroundAlpha.pos) == true
++        if (blurred) blurFrames++
+ 
+         val arrowBackground =
+             arrowBackgroundRect
+@@ -487,8 +514,17 @@
+                 )
+         canvas.drawPath(
+             arrowBackground,
+-            arrowBackgroundPaint.apply { alpha = (255 * backgroundAlpha.pos).toInt() },
+-        )
++            arrowBackgroundPaint.apply { alpha = this@BackPanel.style.fillAlpha(backgroundAlpha.pos) },
++        )
++        if (style.liquid()) {
++            drop?.draw(canvas, arrowBackground, backgroundWidth, halfHeight, isLeftPanel,
++                (arrowBackgroundPaint.color and 0xffffff) == 0xffffff, backgroundAlpha.pos,
++                (backgroundWidth / (2f * halfHeight.coerceAtLeast(1f)) - 1f) * 1.9f +
++                    verticalTranslation.pos / height.coerceAtLeast(1))
++        }
++
++        rim.draw(canvas, arrowBackground, backgroundWidth, halfHeight, isLeftPanel,
++            resources.displayMetrics.density, style.rimAlpha(backgroundAlpha.pos))
+ 
+         val dx = arrowLength.pos
+         val dy = arrowHeight.pos
+@@ -511,7 +547,7 @@
+ 
+         val arrowPath = calculateArrowPath(dx = dx, dy = dy)
+         val arrowPaint =
+-            arrowPaint.apply { alpha = (255 * min(arrowAlpha.pos, backgroundAlpha.pos)).toInt() }
++            arrowPaint.apply { alpha = this@BackPanel.style.arrowAlpha(min(arrowAlpha.pos, backgroundAlpha.pos)) }
+         canvas.drawPath(arrowPath, arrowPaint)
+         canvas.restore()
+ 
+--- a/BackPanelController.kt
++++ b/BackPanelController.kt
+@@ -81,6 +81,10 @@
+         fun cancelBack()
+     }
+     fun frameCount() = mView.drawnFrames
++    fun blurFrames() = mView.blurFrames
++    fun lensFrames() = mView.lensFrames
++    fun rimFrames() = mView.rimFrames
++    fun configure(style: dev.local.nativeback.GestureStyle) = mView.configure(style)
+     fun positionBeforeShow() {
+         if (mView.isAttachedToWindow) windowManager.updateViewLayout(mView, layoutParams)
+     }
