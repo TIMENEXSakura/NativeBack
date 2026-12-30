@@ -3,8 +3,12 @@ package dev.local.nativeback;
 /** An immutable snapshot for one gesture. Zeroed fields from older peers use stock defaults. */
 public final class GestureStyle {
     public static final String GROUP = "gesture_visual_v1";
+    // Preference values are stable across upgrades. The original black/white preset
+    // used a black base in light mode, which is the inverse option in the menu.
+    public static final int SYSTEM_COLOR = 0, MONO_INVERSE = 1, CUSTOM_RGB = 2, MONO_NORMAL = 3;
+
     public enum Option {
-        PALETTE(0,0,2), HUE(331,0,359), SATURATION(46,0,100), LIGHTNESS(86,12,100),
+        PALETTE(SYSTEM_COLOR, SYSTEM_COLOR, MONO_NORMAL), HUE(331,0,359), SATURATION(46,0,100), LIGHTNESS(86,12,100),
         SIZE(100,80,125), FROST(0,0,40),
         HORIZONTAL(100,0,120), LIFT(100,0,140), FOLLOW(100,0,130),
         CURVE(100,0,150), DESKTOP_BLUR(100,0,110), REACH(100,55,110),
@@ -23,7 +27,15 @@ public final class GestureStyle {
     }
     public int get(Option key){return values[key.ordinal()];}
     public boolean liquid(){return get(Option.LIQUID)==1;}
-    public boolean lightGlass(boolean night){return night==(get(Option.INVERT)==1);}
+    public boolean monochrome(){
+        int palette=get(Option.PALETTE);
+        return liquid() || palette==MONO_NORMAL || palette==MONO_INVERSE;
+    }
+    public boolean whiteBase(boolean night){
+        // The water drop has its own direction. Toggling it leaves the ordinary preset intact.
+        boolean inverse=liquid() ? get(Option.INVERT)==1 : get(Option.PALETTE)==MONO_INVERSE;
+        return night==inverse;
+    }
     public int rgb(){return 0xff000000 | get(Option.RED)<<16 | get(Option.GREEN)<<8 | get(Option.BLUE);}
     public int blurDp(){
         int dp=get(Option.FROST);

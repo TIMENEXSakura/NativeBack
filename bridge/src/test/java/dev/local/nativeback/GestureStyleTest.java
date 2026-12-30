@@ -58,16 +58,65 @@ public final class GestureStyleTest {
         GestureStyle a = new GestureStyle(raw);
         assertTrue(a.liquid());
         assertEquals(16,a.blurDp());
-        assertTrue(a.lightGlass(false));
-        assertFalse(a.lightGlass(true));
+        assertTrue(a.whiteBase(false));
+        assertFalse(a.whiteBase(true));
         raw[INVERT.ordinal()] = 1;
         raw[FROST.ordinal()] = 21;
         GestureStyle b = new GestureStyle(raw);
-        assertFalse(b.lightGlass(false));
-        assertTrue(b.lightGlass(true));
+        assertFalse(b.whiteBase(false));
+        assertTrue(b.whiteBase(true));
         assertEquals(21,b.blurDp());
         raw[LIQUID.ordinal()] = 0;
         assertEquals(21,new GestureStyle(raw).blurDp());
+    }
+
+    @Test public void originalPaletteIdsKeepTheirAppearanceOnUpgrade() {
+        assertEquals(0, GestureStyle.SYSTEM_COLOR);
+        assertEquals(1, GestureStyle.MONO_INVERSE);
+        assertEquals(2, GestureStyle.CUSTOM_RGB);
+        assertEquals(3, GestureStyle.MONO_NORMAL);
+        assertFalse(new GestureStyle(new int[]{0}).monochrome());
+        assertFalse(new GestureStyle(new int[]{2}).monochrome());
+        assertFalse(new GestureStyle(new int[]{4}).monochrome());
+        GestureStyle old = new GestureStyle(new int[]{1});
+        assertTrue(old.monochrome());
+        assertFalse(old.whiteBase(false));
+        assertTrue(old.whiteBase(true));
+    }
+
+    @Test public void normalAndInverseFollowBothThemesEvenWithTransparentFill() {
+        int[] raw = new int[GestureStyle.Option.values().length];
+        raw[FILL_FADE.ordinal()] = 100;
+        for (int palette : new int[]{GestureStyle.MONO_NORMAL, GestureStyle.MONO_INVERSE}) {
+            raw[PALETTE.ordinal()] = palette;
+            GestureStyle s = new GestureStyle(raw);
+            assertTrue(s.monochrome());
+            assertEquals(palette == GestureStyle.MONO_NORMAL, s.whiteBase(false));
+            assertEquals(palette == GestureStyle.MONO_INVERSE, s.whiteBase(true));
+            assertEquals(0, s.fillAlpha(1f));
+            assertEquals(255, s.arrowAlpha(1f));
+        }
+    }
+
+    @Test public void glassDirectionDoesNotReplaceTheNormalPalette() {
+        int[] raw = new int[GestureStyle.Option.values().length];
+        for (int palette = 0; palette <= 3; palette++) for (int inverse = 0; inverse <= 1; inverse++) {
+            raw[PALETTE.ordinal()] = palette;
+            raw[INVERT.ordinal()] = inverse;
+            raw[LIQUID.ordinal()] = 1;
+            GestureStyle glass = new GestureStyle(raw);
+            assertTrue(glass.monochrome());
+            assertEquals(inverse == 0, glass.whiteBase(false));
+            assertEquals(inverse == 1, glass.whiteBase(true));
+            raw[LIQUID.ordinal()] = 0;
+            GestureStyle plain = new GestureStyle(raw);
+            assertEquals(palette, plain.get(PALETTE));
+            assertEquals(inverse, plain.get(INVERT));
+            if (plain.monochrome()) {
+                assertEquals(palette == GestureStyle.MONO_NORMAL, plain.whiteBase(false));
+                assertEquals(palette == GestureStyle.MONO_INVERSE, plain.whiteBase(true));
+            }
+        }
     }
 
     @Test public void borderIsIndependentOfFillAndFollowsTheSpring() {

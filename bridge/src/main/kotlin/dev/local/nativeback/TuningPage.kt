@@ -26,6 +26,15 @@ import top.yukonga.miuix.kmp.preference.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
+// Display the two directions together even if the current selection is RGB.
+private val ballPalettes = listOf(
+    GestureStyle.SYSTEM_COLOR to "系统取色",
+    GestureStyle.MONO_NORMAL to "黑白 · 正色",
+    GestureStyle.MONO_INVERSE to "黑白 · 反色",
+    GestureStyle.CUSTOM_RGB to "自定义 RGB",
+)
+private val ballPaletteLabels = ballPalettes.map { it.second }
+
 private val ballKeys = listOf(PALETTE, RED, GREEN, BLUE, SIZE, FROST, FILL_FADE, ARROW_FADE, LIQUID, INVERT, RIM)
 private val motionKeys = listOf(HORIZONTAL, LIFT, FOLLOW, CURVE, DESKTOP_BLUR, REACH)
 
@@ -101,11 +110,16 @@ internal fun SettingsActivity.TuningPage(appearance: Boolean, back: () -> Unit) 
                         AnimatedVisibility(visible = !liquid) {
                             Column {
                                 OverlayDropdownPreference(
-                                    title = "配色", items = listOf("系统取色", "黑白", "自定义 RGB"),
-                                    selectedIndex = values[PALETTE] ?: 0, enabled = opened != null,
-                                    onSelectedIndexChange = { values[PALETTE] = it; save() }
+                                    title = "配色", items = ballPaletteLabels,
+                                    selectedIndex = ballPalettes.indexOfFirst { it.first == values[PALETTE] }
+                                        .coerceAtLeast(0),
+                                    enabled = opened != null,
+                                    onSelectedIndexChange = { index ->
+                                        values[PALETTE] = ballPalettes[index].first
+                                        save()
+                                    }
                                 )
-                                AnimatedVisibility(visible = values[PALETTE] == 2) {
+                                AnimatedVisibility(visible = values[PALETTE] == GestureStyle.CUSTOM_RGB) {
                                     Column {
                                         parameter(RED, "红色 R", "")
                                         parameter(GREEN, "绿色 G", "")
@@ -115,8 +129,10 @@ internal fun SettingsActivity.TuningPage(appearance: Boolean, back: () -> Unit) 
                             }
                         }
                     }
-                    if (values[LIQUID] == 1)
-                        Hint("正色在浅色下使用白色水滴，深色下使用黑色。反色相反。关闭后沿用普通配色。")
+                    if (values[LIQUID] == 1 || values[PALETTE] == GestureStyle.MONO_NORMAL ||
+                        values[PALETTE] == GestureStyle.MONO_INVERSE) {
+                        Hint("正色在浅色模式下为白底黑箭头，深色模式下为黑底白箭头。反色将两者对调。普通黑白与水滴配色分别保存。")
+                    }
                 }
                 item {
                     Group {

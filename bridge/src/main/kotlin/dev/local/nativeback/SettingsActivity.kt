@@ -196,7 +196,7 @@ class SettingsActivity : MiuixScreen() {
             }
             item {
                 Group("外观") {
-                    ArrowPreference(title = "返回球外观", summary = "RGB、透明度、背景模糊与液态玻璃",
+                    ArrowPreference(title = "返回球外观", summary = "黑白正反色、RGB、透明度、模糊与液态玻璃",
                         onClick = { extra(Section.APPEARANCE) })
                     SwitchPreference(title = "悬浮底栏", checked = floating, onCheckedChange = setFloating)
                     SwitchPreference(title = "桌面图标", checked = shortcut, onCheckedChange = { on ->

@@ -16,13 +16,12 @@ internal data class BallColors(val fill: Int, val ink: Int)
 internal fun ballColors(context: Context, style: GestureStyle): BallColors {
     val night = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
         Configuration.UI_MODE_NIGHT_YES
-    if (style.liquid()) {
-        return if (style.lightGlass(night)) BallColors(Color.WHITE, Color.BLACK)
+    if (style.monochrome()) {
+        return if (style.whiteBase(night)) BallColors(Color.WHITE, Color.BLACK)
                else BallColors(Color.BLACK, Color.WHITE)
     }
     return when (style.get(PALETTE)) {
-        1 -> if (night) BallColors(Color.WHITE, Color.BLACK) else BallColors(Color.BLACK, Color.WHITE)
-        2 -> {
+        GestureStyle.CUSTOM_RGB -> {
             val tone = style.rgb()
             BallColors(tone, if (Color.luminance(tone) > .179f) Color.BLACK else Color.WHITE)
         }

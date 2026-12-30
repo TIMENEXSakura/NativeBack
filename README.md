@@ -4,7 +4,7 @@
 
 **1.0 正式版**　[下载 APK](https://github.com/TIMENEXSakura/NativeBack/releases/download/v1.0/NativeBack-1.0-api102.apk) · [SHA-256 校验文件](https://github.com/TIMENEXSakura/NativeBack/releases/download/v1.0/NativeBack-1.0-api102.apk.sha256) · [所有版本](https://github.com/TIMENEXSakura/NativeBack/releases)
 
-从 0.14.4 可直接覆盖升级，保留原有手势、桌面动画和返回球外观设置。安装后请重新加载系统界面和系统桌面。
+当前正式包的版本号为 **1.0（版本代码 53）**。已安装早期 1.0（52）或 0.14.4 的用户可直接覆盖升级。安装后请重新加载系统界面和系统桌面。
 
 [反馈问题](https://github.com/TIMENEXSakura/NativeBack/issues) · [使用许可](LICENSE) · [第三方声明](bridge/src/main/resources/META-INF/NativeBack-NOTICE.txt)
 
@@ -47,8 +47,8 @@
 | 兼容第三方动画 | 停用加速与启动回拖，减少与其他动画模块同时控制窗口的情况。 |
 | AOSP 最近任务 | 可选的任务卡片界面，按 AOSP 交互方式在 SystemUI 中实现。关闭时使用小米自己的多任务。 |
 | 第三方桌面手势 | 更换默认桌面后尝试保留导航功能。实际能力取决于桌面和系统提供的接口。 |
-| 返回球外观 | 可选系统取色、黑白或 RGB，独立调整球底和箭头透明度、边缘描边强度、模糊与大小。 |
-| 液态玻璃水滴 · 实验性 | 默认关闭。正色在浅色模式显示白色水滴、深色模式显示黑色，反色相反。关闭后恢复普通配色和模糊。 |
+| 返回球外观 | 关闭液态玻璃后，在「配色」中直接选「系统取色」「黑白 · 正色」「黑白 · 反色」或「自定义 RGB」。可以单独调整球底和箭头透明度、描边、模糊与大小。 |
+| 液态玻璃水滴 · 实验性 | 默认关闭。水滴与普通黑白各自保存配色。正色在浅色模式下为白底黑箭头，深色模式下为黑底白箭头。反色将两者对调。 |
 | 高级调试 | 调整横向偏移、向上抬升、上下跟手、阻尼曲线、窗口缩放幅度和桌面模糊。 |
 | 关于 | 查看当前设备、测试设备、使用许可、来源和 AI 生成说明。 |
 
