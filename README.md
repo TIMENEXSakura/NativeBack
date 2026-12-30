@@ -2,7 +2,11 @@
 
 在小米 HyperOS 上使用 Android 的预测性返回和圆形返回指示器。SystemUI 接收应用边缘手势，小米桌面负责回桌面动画。桌面主页和小米多任务保留原生操作。
 
-[下载 APK](https://github.com/TIMENEXSakura/NativeBack/releases/latest) · [反馈问题](https://github.com/TIMENEXSakura/NativeBack/issues) · [使用许可](LICENSE) · [第三方声明](bridge/src/main/resources/META-INF/NativeBack-NOTICE.txt)
+**1.0 正式版**　[下载 APK](https://github.com/TIMENEXSakura/NativeBack/releases/download/v1.0/NativeBack-1.0-api102.apk) · [SHA-256 校验文件](https://github.com/TIMENEXSakura/NativeBack/releases/download/v1.0/NativeBack-1.0-api102.apk.sha256) · [所有版本](https://github.com/TIMENEXSakura/NativeBack/releases)
+
+从 0.14.4 可直接覆盖升级，保留原有手势、桌面动画和返回球外观设置。安装后请重新加载系统界面和系统桌面。
+
+[反馈问题](https://github.com/TIMENEXSakura/NativeBack/issues) · [使用许可](LICENSE) · [第三方声明](bridge/src/main/resources/META-INF/NativeBack-NOTICE.txt)
 
 > **AI 生成声明**　本项目的原创代码、界面和文档由 OpenAI Codex（AI）根据用户需求生成。第三方代码和改编内容保留原作者署名与许可。项目与小米、Google、HyperLight 均无官方合作关系。
 

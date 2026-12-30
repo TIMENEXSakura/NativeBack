@@ -23,7 +23,7 @@ for doc in bridge/src/main/resources/META-INF/NativeBack-*.txt; do
 done
 test "$(apkanalyzer manifest application-id "$input")" = dev.local.nativeback
 version=$(apkanalyzer manifest version-name "$input")
-[[ $version =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+[[ $version =~ ^[0-9]+[.][0-9]+([.][0-9]+)?$ ]]
 out="NativeBack-$version-api102.apk"
 if [ ! -e "$private" ]; then
     if compgen -G 'NativeBack-*-api102.apk' >/dev/null; then
