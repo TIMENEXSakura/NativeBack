@@ -93,6 +93,8 @@ c++ -std=c++20 -Ibridge/src/main/cpp bridge/src/test/cpp/gesture_test.cpp -o /tm
 /tmp/nativeback-test
 ```
 
+[返回球像素检查](bridge/src/test/device/GlassRimPixels.java) 是独立的设备测试。将它与 `GlassRim.java` 一同编译为 DEX，在 Android 上用 `app_process` 运行 `dev.local.nativeback.GlassRimPixels`。它用离屏画布和 GPU 分别检查左右镜像、拉伸、缩放、描边关闭时的透明度，无需打开界面或操作手势。
+
 ## 来源、隐私与许可
 
 - Android 17 SystemUI、WM Shell、Launcher3 与 AndroidX 的来源及改编范围见 [上游记录](upstream/README.md)、[第三方声明](bridge/src/main/resources/META-INF/NativeBack-NOTICE.txt) 和 [Apache 2.0](bridge/src/main/resources/META-INF/NativeBack-Apache-2.0.txt)。

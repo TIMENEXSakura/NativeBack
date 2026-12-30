@@ -523,7 +523,7 @@ class BackPanel(context: Context) : View(context) {
                     verticalTranslation.pos / height.coerceAtLeast(1))
         }
 
-        rim.draw(canvas, arrowBackground, backgroundWidth, halfHeight, isLeftPanel,
+        rim.draw(canvas, arrowBackground, backgroundWidth, halfHeight, edgeCorner, farCorner, isLeftPanel,
             resources.displayMetrics.density, style.rimAlpha(backgroundAlpha.pos))
 
         val dx = arrowLength.pos

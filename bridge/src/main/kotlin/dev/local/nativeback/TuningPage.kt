@@ -200,7 +200,8 @@ private fun BallSample(style: GestureStyle) {
                 outline.addCircle(radius, 0f, radius, android.graphics.Path.Direction.CW)
                 if (style.liquid()) drop.draw(native, outline, radius * 2, radius, true,
                     colors.fill == android.graphics.Color.WHITE, 1f, 0f)
-                rim.draw(native, outline, radius * 2, radius, true, density * s, style.rimAlpha(1f))
+                rim.draw(native, outline, radius * 2, radius, radius, radius, true,
+                    density * s, style.rimAlpha(1f))
                 native.restoreToCount(save)
             }
             val r = radius * .31f
