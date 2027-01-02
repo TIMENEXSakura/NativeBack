@@ -69,7 +69,15 @@ struct Quickstep {
     int64_t lastHold=0,active=0,direct=0;
     std::atomic_int64_t bottomOwner{0};
     std::atomic_int bottomAcks{0},bottomBegins{0},bottomMoves{0},bottomEnds{0},bottomStops{0},bottomErrors{0};
+    int announcedCaps=-1;
+    void publishCapabilities(){
+        if(fd<0)return;
+        Packet p{};p.action=STATE;p.flags=caps.load();p.reserved=edgePinned.load();
+        p.down=iconPinned.load();
+        if(announcedCaps!=p.flags && sendFrame(p))announcedCaps=p.flags;
+    }
     void reportOwnership(){
+        publishCapabilities(); // retry a missed nonblocking announcement
         if(!(caps.load()&CAP_EXCLUSIVE))return;
         Packet note{};
         note.action=EXCLUSIVE_STATUS;
@@ -132,7 +140,9 @@ struct Quickstep {
     }
     void disconnect(){
         nbOverview.clear();overviewDown=0;
-        // User policy survives reconnects, display changes and Home handovers.
+        // Drop only this connection's input ownership. The persistent switch
+        // lives in SystemUI. A dead peer must never keep blocking new swipes.
+        forceEdge.store(false);
         connected.store(false);
         stockReset();
         nbPose.clear();
@@ -147,7 +157,7 @@ struct Quickstep {
     bool newConnection(int handle,int width,int height,int band){
         std::lock_guard<std::mutex> lk(lock);
         disconnect();
-        fd=handle;
+        fd=handle;announcedCaps=-1;
         screenWidth.store(width);
         screenHeight.store(height);
         bottomPx.store(band);
@@ -161,8 +171,8 @@ struct Quickstep {
             return false;
         }
         streaming=(msg.reserved&CAP_STREAM)!=0;
-        if(streaming && (msg.reserved&CAP_EXCLUSIVE) && (caps.load()&CAP_EXCLUSIVE)
-                && (msg.dx==0 || msg.dx==1)) forceEdge.store(msg.dx==1);
+        forceEdge.store(streaming && (msg.reserved&CAP_EXCLUSIVE) &&
+                (caps.load()&CAP_EXCLUSIVE) && msg.dx==1.f);
         if(streaming && (msg.reserved&CAP_GATE) && msg.x>=10 && msg.x<=150 && msg.y>=50 && msg.y<=650){
             gateTop.store(int(msg.y));gateWidth.store(int(msg.x));
         }
@@ -173,8 +183,7 @@ struct Quickstep {
     void state(){
         std::unique_lock<std::mutex> lk(lock,std::try_to_lock);
         if(!lk || fd<0) return;
-        Packet p{}; p.action=STATE;p.flags=caps.load();p.reserved=edgePinned.load();
-        p.down=iconPinned.load();sendFrame(p);
+        publishCapabilities();
     }
     void rememberHold(const Packet& p){
         if(p.down==active && p.down>0 && lastHold!=p.down && p.pause==1.f && (p.flags&PAUSED)){
@@ -453,11 +462,11 @@ struct Quickstep {
     }
     // Only once per physical DOWN. No coordinates leave the input receiver.
     // The normal gesture handler receives the original event object and ack.
-    int surface(int origin,int64_t down,int64_t when){
+    int bottomSurface(int64_t down,int64_t when){
         if(down<=0 || when<down || !connected.load())return 0;
         Packet query{};
         query.action=SURFACE;
-        query.flags=origin;
+        query.flags=0; // Only the physical swipe-up receiver can use this path.
         query.down=down;
         query.time=when;
         return exchange(query) ? query.flags : 0;

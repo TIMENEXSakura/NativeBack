@@ -190,7 +190,17 @@ class BackPanel(context: Context) : View(context) {
 
     internal fun updateArrowPaint(arrowThickness: Float) {
         arrowPaint.strokeWidth = arrowThickness
-        val colors = ballColors(context, style)
+        applyColors(null)
+    }
+
+    internal fun sceneLight(bright: Boolean) {
+        if (!style.automatic()) return
+        applyColors(bright)
+        invalidate()
+    }
+
+    private fun applyColors(bright: Boolean?) {
+        val colors = ballColors(context, style, bright)
         arrowPaint.color = colors.ink
         arrowBackgroundPaint.color = colors.fill
     }

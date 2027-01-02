@@ -39,7 +39,7 @@ final class LauncherRoute {
     private Method stop,start,roleHolders,primary;
     private Object roleListener;
     private volatile ComponentName destination;
-    private boolean installed,ready,protectedSwitch,stockGesture,returning;
+    private boolean installed,ready,watching,protectedSwitch,stockGesture,returning;
     private String lastHolder;
     private long switched=-1;
     private int attempts;
@@ -132,7 +132,7 @@ final class LauncherRoute {
             try {
                 Object receiver=chain.getThisObject();
                 service=receiver;
-                if(stockService(receiver) && primary()) {
+                if(!link.quick.guard.paused() && stockService(receiver) && primary()) {
                     boolean defer=separate();
                     // During startup the gesture monitor can be a little later than
                     // the recents client. Defer only a confirmed third-party role.
@@ -161,6 +161,8 @@ final class LauncherRoute {
         if(!installed || input==null) {if(failures==0)state="unavailable";reconnect();return;}
         gestures=input;
         context=link.shell.context;
+        // A manual resume reuses the same route and SystemUI context.
+        if(watching){check();return;}
         try {
             Class<?> listener=Class.forName("android.app.role.OnRoleHoldersChangedListener");
             Method observe=RoleManager.class.getMethod("addOnRoleHoldersChangedListenerAsUser",Executor.class,
@@ -191,6 +193,7 @@ final class LauncherRoute {
             context.registerReceiver(events,packageChange,Context.RECEIVER_NOT_EXPORTED);
             context.getContentResolver().registerContentObserver(Settings.Global.getUriFor(KEY),false,
                     new ContentObserver(main){@Override public void onChange(boolean selfChange){changed();}});
+            watching=true;
             check();
         } catch(Throwable error){fault("watch",error);}
     }

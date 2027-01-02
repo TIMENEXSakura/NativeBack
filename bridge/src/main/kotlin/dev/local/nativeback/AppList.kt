@@ -161,7 +161,7 @@ internal class AppList(private val activity: SettingsActivity) {
             )
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = state,
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 5.dp, bottom = bottom)) {
-                if (query.isBlank()) item("module") {
+                if (query.isBlank() || status.safety) item("module") {
                     val tint = if (status.warning) Color(0xFFE54532) else colors.primary
                     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
                         .background(if (status.warning) tint.copy(alpha = .10f) else colors.surfaceContainer)) {
@@ -171,6 +171,10 @@ internal class AppList(private val activity: SettingsActivity) {
                                     .background(tint, RoundedCornerShape(5.dp)))
                             }, onClick = openSettings)
                     }
+                }
+                if (query.isBlank() && !status.safety) item("safety-note") {
+                    Hint("预览遇到延迟会等待。只有系统界面或小米桌面任一主进程在 60 秒内连续崩溃两次，才会进入安全模式。",
+                        Modifier.padding(top = 6.dp))
                 }
                 item("summary") {
                     val hint = when {

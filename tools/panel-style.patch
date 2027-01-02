@@ -13,7 +13,7 @@
  import android.graphics.Canvas
  import android.graphics.Paint
  import android.graphics.Path
-@@ -148,30 +152,47 @@
+@@ -148,30 +152,57 @@
              if (DEBUG) field = value
          }
  
@@ -77,13 +77,23 @@
 -                    android.R.color.system_secondary_fixed_dim
 -                }
 -            )
-+        val colors = ballColors(context, style)
++        applyColors(null)
++    }
++
++    internal fun sceneLight(bright: Boolean) {
++        if (!style.automatic()) return
++        applyColors(bright)
++        invalidate()
++    }
++
++    private fun applyColors(bright: Boolean?) {
++        val colors = ballColors(context, style, bright)
 +        arrowPaint.color = colors.ink
 +        arrowBackgroundPaint.color = colors.fill
      }
  
      inner class AnimatedFloat(
-@@ -278,6 +299,8 @@
+@@ -278,6 +309,8 @@
      }
  
      init {
@@ -92,7 +102,7 @@
          visibility = GONE
          arrowPaint.apply {
              style = Paint.Style.STROKE
-@@ -470,6 +493,10 @@
+@@ -470,6 +503,10 @@
          canvas.translate(horizontalTranslation.pos, height * 0.5f + verticalTranslation.pos)
  
          canvas.scale(scale.pos, scale.pos, scalePivotX, 0f)
@@ -103,7 +113,7 @@
  
          val arrowBackground =
              arrowBackgroundRect
-@@ -487,8 +514,17 @@
+@@ -487,8 +524,17 @@
                  )
          canvas.drawPath(
              arrowBackground,
@@ -123,7 +133,7 @@
  
          val dx = arrowLength.pos
          val dy = arrowHeight.pos
-@@ -511,7 +547,7 @@
+@@ -511,7 +557,7 @@
  
          val arrowPath = calculateArrowPath(dx = dx, dy = dy)
          val arrowPaint =
@@ -134,7 +144,7 @@
  
 --- a/BackPanelController.kt
 +++ b/BackPanelController.kt
-@@ -81,6 +81,10 @@
+@@ -81,6 +81,11 @@
          fun cancelBack()
      }
      fun frameCount() = mView.drawnFrames
@@ -142,6 +152,7 @@
 +    fun lensFrames() = mView.lensFrames
 +    fun rimFrames() = mView.rimFrames
 +    fun configure(style: dev.local.nativeback.GestureStyle) = mView.configure(style)
++    fun sceneLight(bright: Boolean) = mView.sceneLight(bright)
      fun positionBeforeShow() {
          if (mView.isAttachedToWindow) windowManager.updateViewLayout(mView, layoutParams)
      }

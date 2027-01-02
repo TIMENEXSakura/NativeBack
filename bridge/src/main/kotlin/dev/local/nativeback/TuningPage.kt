@@ -31,6 +31,7 @@ private val ballPalettes = listOf(
     GestureStyle.SYSTEM_COLOR to "系统取色",
     GestureStyle.MONO_NORMAL to "黑白 · 正色",
     GestureStyle.MONO_INVERSE to "黑白 · 反色",
+    GestureStyle.MONO_AUTO to "黑白 · 自动",
     GestureStyle.CUSTOM_RGB to "自定义 RGB",
 )
 private val ballPaletteLabels = ballPalettes.map { it.second }
@@ -98,12 +99,12 @@ internal fun SettingsActivity.TuningPage(appearance: Boolean, back: () -> Unit) 
                             values[key] ?: key.initial
                         }))
                         val liquid = values[LIQUID] == 1
-                        SwitchPreference(title = "液态玻璃水滴", summary = "实验性 · 跟随深浅色切换黑白",
+                        SwitchPreference(title = "液态玻璃水滴", summary = "实验性 · 正色、反色或按画面自动选择",
                             checked = liquid, enabled = opened != null,
                             onCheckedChange = { values[LIQUID] = if (it) 1 else 0; save() })
                         AnimatedVisibility(visible = liquid) {
                             OverlayDropdownPreference(title = "水滴配色",
-                                items = listOf("正色", "反色"), selectedIndex = values[INVERT] ?: 0,
+                                items = listOf("正色", "反色", "自动"), selectedIndex = values[INVERT] ?: 0,
                                 enabled = opened != null,
                                 onSelectedIndexChange = { values[INVERT] = it; save() })
                         }
@@ -129,14 +130,19 @@ internal fun SettingsActivity.TuningPage(appearance: Boolean, back: () -> Unit) 
                             }
                         }
                     }
-                    if (values[LIQUID] == 1 || values[PALETTE] == GestureStyle.MONO_NORMAL ||
+                    val automatic = if (values[LIQUID] == 1) values[INVERT] == 2
+                        else values[PALETTE] == GestureStyle.MONO_AUTO
+                    if (automatic) {
+                        Hint("起手时参考状态栏图标，再按屏幕明暗占比选色。亮区多用黑箭头，暗区多用白箭头。无法判断时跟随系统深浅色，不保存画面。")
+                    } else if (values[LIQUID] == 1 || values[PALETTE] == GestureStyle.MONO_NORMAL ||
                         values[PALETTE] == GestureStyle.MONO_INVERSE) {
                         Hint("正色在浅色模式下为白底黑箭头，深色模式下为黑底白箭头。反色将两者对调。普通黑白与水滴配色分别保存。")
                     }
                 }
                 item {
                     Group {
-                        if (values[LIQUID] == 1 || (values[FROST] ?: 0) > 0 || (values[FILL_FADE] ?: 0) > 0) {
+                        if (values[LIQUID] == 1 || values[PALETTE] == GestureStyle.MONO_AUTO ||
+                            (values[FROST] ?: 0) > 0 || (values[FILL_FADE] ?: 0) > 0) {
                             parameter(RIM, "边缘描边强度")
                         }
                         parameter(FILL_FADE, "球底透明度")
@@ -182,7 +188,8 @@ internal fun SettingsActivity.TuningPage(appearance: Boolean, back: () -> Unit) 
 
 @Composable
 private fun BallSample(style: GestureStyle) {
-    val colors = ballColors(LocalContext.current, style)
+    // The preview ribbon is light blue. Only the real SystemUI gesture starts sampling.
+    val colors = ballColors(LocalContext.current, style, bright = true)
     val drop = remember { GlassDrop() }
     val rim = remember { GlassRim() }
     val outline = remember { android.graphics.Path() }

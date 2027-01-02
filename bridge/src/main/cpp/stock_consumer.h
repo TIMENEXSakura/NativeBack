@@ -30,7 +30,7 @@ struct StockConsumer {
     Packet queue[48]{};
     unsigned len=0;
     bool restart=false;
-    int64_t physical=0,active=0,origin=0,last=0,until=0,seen=0;
+    int64_t physical=0,active=0,origin=0,last=0,seen=0;
     bool released=false,notifyLater=false;
     std::atomic_int ingress{0};
     int edge=-1,width=0,height=0;
@@ -114,14 +114,11 @@ struct StockConsumer {
         bool side=p.action==STOCK_FRAME;
         if(side && p.flags==DOWN)ingress.store(wake<0?1:reserved?3:2);
         if(wake<0 || (side && p.flags==DOWN && !reserved))return;
-        if(len==std::size(queue)){
-            const Packet& tail=queue[len-1];
-            bool replace=(side && tail.action==p.action && tail.flags==MOVE && p.flags==MOVE) ||
-                        (!side && tail.action==MOVE && p.action==MOVE);
-            if(replace && tail.down==p.down)--len;
-            else {len=0;restart=true;}
+        if(!enqueueGesture(queue,len,p,STOCK_FRAME)){
+            // No two pending moves are interchangeable. Never apply a new
+            // sequence to an older owner after a hard boundary overflow.
+            queue[0]=p;len=1;restart=true;
         }
-        queue[len++]=p;
         timer(0);
     }
     void reset() {
@@ -316,8 +313,7 @@ struct StockConsumer {
             if(!connected.load() || !receiver || !released){reject(2);return;}
             if(p.down<=0 || p.down<=seen || p.down!=physical || edge!=p.reserved){reject(3);return;}
             if(width!=p.shift || height!=p.length || screenWidth.load()!=width ||
-                screenHeight.load()!=height || now<p.time || now-p.time>170 ||
-                p.time<p.down || p.time-p.down>450){reject(4);return;}
+                screenHeight.load()!=height || now<p.time || p.time<p.down){reject(4);return;}
             if(active)end(false);
             seen=p.down;reason=0;
             if(!(caps.load()&CAP_CHOICE)){reject(8);return;}
@@ -325,10 +321,10 @@ struct StockConsumer {
             nbDrag.configure(p.dx,p.slop,p.pause);
             nbChoice.set(1);
             if(!dispatchLocal(DOWN,0)){nbChoice.set(0);reject(5);return;}
-            starts++;active=p.down;until=now+12500;status();return;
+            starts++;active=p.down;status();return;
         }
         if(!active || p.down!=active || p.reserved!=edge)return;
-        if(!connected.load() || now>until || width!=screenWidth.load() || height!=screenHeight.load()){
+        if(!connected.load() || width!=screenWidth.load() || height!=screenHeight.load()){
             end(false);return;
         }
         if(p.flags==CANCEL || p.flags==UP){end(p.flags==UP);return;}
@@ -349,13 +345,15 @@ struct StockConsumer {
         unsigned n;
         {
             std::lock_guard<std::mutex> guard(inbox);
-            if(!restart && len && queue[0].action==STOCK_FRAME && queue[0].flags==DOWN && !released && physical>0 &&
-                    nowMillis()-queue[0].time<48){waits++;timer(3);return;}
+            // The matching platform terminal wakes us in sample(). Do not
+            // poll, or discard a valid DOWN because delivery was slow.
+            if(!restart && len && queue[0].action==STOCK_FRAME && queue[0].flags==DOWN &&
+                    !released && physical>0 && physical==queue[0].down){waits++;return;}
             stop=restart;restart=false;
             n=len;len=0;
             if(n)memcpy(pending,queue,n*sizeof(Packet));
         }
-        if(stop || (active && (nowMillis()>=until || !connected.load())))end(false);
+        if(stop || (active && !connected.load()))end(false);
         bool hadBottom=bottomKey!=0;
         if(bottomKey && (stop || nowMillis()>=bottomUntil || !connected.load()))stopBottom();
         for(unsigned i=0;i<n;i++) apply(pending[i]);
@@ -365,7 +363,7 @@ struct StockConsumer {
         if(len || restart)timer(0);
         else if(bottomKey)timer(int(std::max<int64_t>(1,bottomUntil-nowMillis())));
         else if(notifyLater && !active)timer(210);
-        else if(active)timer(int(std::max<int64_t>(1,until-nowMillis())));
+        // An idle, still-held preview sleeps until the next event or peer death.
     }
 };
 static StockConsumer stock{};

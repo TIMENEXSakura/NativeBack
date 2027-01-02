@@ -2,26 +2,28 @@ package dev.local.nativeback;
 
 import android.app.ActivityManager;
 import android.app.ApplicationExitInfo;
-import android.content.ComponentName;
 import android.content.Context;
-import android.content.pm.PackageManager;
-
+import android.content.SharedPreferences;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
-/** SystemUI. A reconnect schedules an exit-history read. Socket errors are never crash evidence. */
+/**
+ * Runs only in SystemUI. Exit history is read off the UI and gesture loopers.
+ * Keep independent consecutive-crash windows for the two main processes.
+ * Neither a timeout, ANR, force stop nor a socket error counts as a crash.
+ */
 final class HomeCrashGuard {
-    private static final ComponentName FORCE=new ComponentName(AppPolicy.MODULE,Stage.ForceV8.class.getName());
     private final ScheduledThreadPoolExecutor reader=new ScheduledThreadPoolExecutor(1,r->{
-        Thread t=new Thread(r,"NativeBackHomeExits");
+        Thread t=new Thread(r,"NativeBackExits");
         t.setDaemon(true);
         t.setPriority(Thread.MIN_PRIORITY);
         return t;
     });
     private final QuickstepLink link;
-    private volatile Context context;
+    private Context context;
+    private SharedPreferences stateFile;
     private long since, installed;
-    private boolean enabled, known;
+    private volatile int reason;
     private volatile String state="waiting";
     private int generation;
 
@@ -30,61 +32,81 @@ final class HomeCrashGuard {
         reader.setKeepAliveTime(12,TimeUnit.SECONDS);
         reader.allowCoreThreadTimeOut(true);
     }
-    synchronized void attach(Context c,long installation) {
+    int reason(){return reason;}
+    boolean paused(){return reason!=0;}
+    String state(){return state;}
+
+    // Store the cause, module installation and explicit resume time only.
+    // Never edit the user's saved gesture preferences in response to a crash.
+    synchronized boolean attach(Context c,long installation,boolean resume){
         context=c;
+        generation++;
         installed=installation;
         since=installation;
-    }
-    synchronized void policy(boolean active) {
-        if(context==null || (known && active==enabled))return;
-        if(known && active)since=System.currentTimeMillis();
-        known=true;
-        enabled=active;
-        generation++;
-        if(active){state="watch";changed();}
-        else if(!"tripped".equals(state))state="off";
-    }
-    synchronized void changed() {
-        if(context==null || !enabled)return;
-        int current=++generation;
-        for(long delay:new long[]{220,1700}){
-            reader.schedule(()->inspect(current),delay,TimeUnit.MILLISECONDS);
-        }
-    }
-    String state(){return state;}
-    private void inspect(int current){
-        long cutoff;
-        synchronized(this) {
-            if(!enabled || current!=generation)return;
-            cutoff=since;
-        }
+        int prior=0;
         try {
-            long manual=VisualOptions.enabledAt();
-            long now=System.currentTimeMillis();
-            if(manual>0 && manual<=now)cutoff=Math.max(manual,cutoff);
-            HomeCrashWindow chain=new HomeCrashWindow(cutoff,now);
-            var am=context.getSystemService(ActivityManager.class);
-            for(ApplicationExitInfo exit:am.getHistoricalProcessExitReasons(AppPolicy.HOME,0,24)){
-                int r=exit.getReason();
-                if(!chain.add(exit.getProcessName(),exit.getRealUid()/100000,exit.getPid(),
-                        exit.getTimestamp(),r==ApplicationExitInfo.REASON_CRASH ||
-                        r==ApplicationExitInfo.REASON_CRASH_NATIVE))continue;
-                synchronized(this) {
-                    if(!enabled || current!=generation || VisualOptions.enabledAt()!=manual)return;
-                    PackageManager pm=context.getPackageManager();
-                    if(pm.getPackageInfo(AppPolicy.MODULE,0).lastUpdateTime!=installed ||
-                            !LauncherRoute.flag(context,Stage.VerifiedV4.class) ||
-                            !LauncherRoute.flag(context,Stage.ForceV8.class))return;
-                    pm.setComponentEnabledSetting(FORCE,PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                            PackageManager.DONT_KILL_APP);
-                    state="tripped";
+            if(AppPolicy.UI.equals(c.getPackageName())) {
+                stateFile=c.createDeviceProtectedStorageContext()
+                        .getSharedPreferences("dev.local.nativeback.input_guard_v1",Context.MODE_PRIVATE);
+                if(stateFile.getLong("installation",0)==installation){
+                    prior=stateFile.getInt("reason",0)&RuntimeFlags.SAFE;
+                    since=Math.max(since,stateFile.getLong("since",0));
                 }
-                link.configureEdge(false);
-                return;
             }
-            synchronized(this){if(current==generation)state="ok";}
-        } catch(Exception unavailable) {
-            state="read-"+unavailable.getClass().getSimpleName();
+        }catch(RuntimeException ignored){stateFile=null;}
+        long now=System.currentTimeMillis();
+        if(since>now)since=installation;
+        if(resume){
+            since=Math.max(installation,now);
+            prior=0;
         }
+        if(prior==0){
+            if(crashed(c,AppPolicy.UI,since,now))prior|=RuntimeFlags.SAFE_UI;
+            if(crashed(c,AppPolicy.HOME,since,now))prior|=RuntimeFlags.SAFE_HOME;
+        }
+        record(prior);
+        return !paused();
+    }
+    private void record(int cause){
+        reason=cause;
+        state=cause==0?"ok":cause==RuntimeFlags.SAFE_UI?"safe-ui":
+                cause==RuntimeFlags.SAFE_HOME?"safe-home":"safe-both";
+        if(stateFile!=null)try{
+            stateFile.edit().putLong("installation",installed).putLong("since",since)
+                    .putInt("reason",cause).apply();
+        } catch(RuntimeException ignored){}
+    }
+    static boolean isCrash(int reason){
+        return reason==ApplicationExitInfo.REASON_CRASH || reason==ApplicationExitInfo.REASON_CRASH_NATIVE;
+    }
+    private static boolean crashed(Context context,String process,long since,long now){
+        try{
+            var am=context.getSystemService(ActivityManager.class);
+            HomeCrashWindow chain=new HomeCrashWindow(process,since,now);
+            for(ApplicationExitInfo exit:am.getHistoricalProcessExitReasons(process,0,32)){
+                if(chain.add(exit.getProcessName(),exit.getRealUid()/100000,exit.getPid(),
+                        exit.getTimestamp(),isCrash(exit.getReason())))return true;
+            }
+        }catch(RuntimeException inaccessible){ /* Missing evidence cannot trip the guard. */ }
+        return false;
+    }
+    synchronized void changed(){
+        if(context==null || paused())return;
+        int ticket=++generation;
+        for(long delay:new long[]{300,1900})reader.schedule(()->inspect(ticket),delay,TimeUnit.MILLISECONDS);
+    }
+    private void inspect(int ticket){
+        long cutoff;
+        Context c;
+        synchronized(this){
+            if(ticket!=generation || paused())return;
+            cutoff=since;c=context;
+        }
+        if(!crashed(c,AppPolicy.HOME,cutoff,System.currentTimeMillis()))return;
+        synchronized(this){
+            if(ticket!=generation || paused())return;
+            record(RuntimeFlags.SAFE_HOME);
+        }
+        link.pauseForSafety();
     }
 }

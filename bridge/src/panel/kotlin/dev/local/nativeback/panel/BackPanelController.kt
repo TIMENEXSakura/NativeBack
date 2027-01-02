@@ -85,6 +85,7 @@ class BackPanelController(
     fun lensFrames() = mView.lensFrames
     fun rimFrames() = mView.rimFrames
     fun configure(style: dev.local.nativeback.GestureStyle) = mView.configure(style)
+    fun sceneLight(bright: Boolean) = mView.sceneLight(bright)
     fun positionBeforeShow() {
         if (mView.isAttachedToWindow) windowManager.updateViewLayout(mView, layoutParams)
     }
@@ -249,6 +250,12 @@ class BackPanelController(
     }
     private fun updateArrowDirection(isLayoutRtl: Boolean) {
         mView.arrowsPointLeft = isLayoutRtl
+    }
+
+    fun retractGesture() {
+        clearThreshold()
+        if (currentState != GestureState.GONE) updateArrowState(GestureState.CANCELLED)
+        velocityTracker = null
     }
 
     fun onMotionEvent(event: MotionEvent) {

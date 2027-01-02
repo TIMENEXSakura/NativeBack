@@ -109,14 +109,14 @@ final class QuickstepLink extends Binder {
     private static final int EXCLUSIVE_STATUS=24, SURFACE=25;
     private volatile int homeAllowed,recentsAllowed,appOwned,unknownSurface;
     private int surfaceReply(int which,long down,long time) {
-        if(down<=0 || time<down || (which!=0 && which!=1) || link.route.separate())return 0;
+        if(!LauncherSurface.bottomRequest(which,down,time) || link.route.separate())return 0;
         Shell currentShell=link.shell;
         int surface=currentShell!=null ? currentShell.launcherSurface() : -1;
         if(surface==LauncherSurface.HOME)homeAllowed++;
         else if(surface==LauncherSurface.OVERVIEW)recentsAllowed++;
         else {if(surface<0)unknownSurface++;else appOwned++;return 0;}
         // Bit 1 retains the separately requested AOSP overview's observation channel.
-        return ACCEPT | (which==0 && !link.overview.stockSelected() ? 2 : 0);
+        return ACCEPT | (!link.overview.stockSelected() ? 2 : 0);
     }
     private volatile String exclusive="waiting";
     final HomeCrashGuard guard=new HomeCrashGuard(this);
@@ -125,29 +125,49 @@ final class QuickstepLink extends Binder {
     private volatile boolean requestedPolicy;
     private boolean acceptsExclusive(int caps){
         int required=CAP_STREAM|CAP_EDGE_POLICY|CAP_EXCLUSIVE|CAP_BOTTOM_CONTROL;
-        return inputReady && "SystemUI".equals(feed.source) && (caps&required)==required;
+        return inputReady && !guard.paused() && "SystemUI".equals(feed.source) && (caps&required)==required;
+    }
+    void pauseForSafety(){
+        inputStopped();
+        link.pauseForSafety();
     }
     void inputInstalled(){
+        if(guard.paused())return;
         // A matching launcher alone cannot establish that SystemUI can receive gestures.
         inputReady=true;
-        configureEdge(requestedPolicy);
+        sendEdgePolicy();
     }
+    void inputStopped(){
+        inputReady=false;
+        sendEdgePolicy();
+    }
+    boolean inputReady(){return inputReady;}
+    private final Object policyLock=new Object();
     private volatile FileDescriptor policyPeer;
     private volatile boolean policySent;
     void configureEdge(boolean enabled){
         requestedPolicy=enabled;
-        guard.policy(enabled);
-        FileDescriptor fd=streaming;
-        if(enabled && !acceptsExclusive(flags))return;
-        if(fd==null || fd!=current || (flags&CAP_EXCLUSIVE)==0
-                || policyPeer==fd && enabled==policySent)return;
-        ByteBuffer b=ByteBuffer.allocate(FRAME).order(ByteOrder.nativeOrder());
-        b.putInt(4,EDGE_POLICY).putInt(8,enabled?2:0);
-        try{
-            if(Os.sendto(fd,b.array(),0,FRAME,MSG_DONTWAIT,(java.net.InetAddress)null,0)==FRAME){
-                policySent=enabled;policyPeer=fd;
-            }
-        }catch(Throwable ignored){}
+        sendEdgePolicy();
+    }
+    // Preference and live input ownership are independent. Do not let a
+    // reconnect re-enable a crashed, detached or still-initializing listener.
+    private void sendEdgePolicy(){
+        synchronized(policyLock){
+            FileDescriptor fd=streaming;
+            boolean enabled=requestedPolicy && acceptsExclusive(flags);
+            if(fd==null || fd!=current || (flags&CAP_EXCLUSIVE)==0
+                    || policyPeer==fd && enabled==policySent)return;
+            ByteBuffer b=ByteBuffer.allocate(FRAME).order(ByteOrder.nativeOrder());
+            b.putInt(4,EDGE_POLICY).putInt(8,enabled?2:0);
+            try{
+                if(Os.sendto(fd,b.array(),0,FRAME,MSG_DONTWAIT,(java.net.InetAddress)null,0)==FRAME){
+                    policySent=enabled;policyPeer=fd;
+                    return;
+                }
+            }catch(Throwable ignored){}
+            // A blocked or broken link cannot be allowed to strand input.
+            if(!enabled && current==fd)try{Os.shutdown(fd,OsConstants.SHUT_RDWR);}catch(Throwable ignored){}
+        }
     }
 
     // A short-lived permit for the existing Home scene. It contains no
@@ -450,7 +470,7 @@ final class QuickstepLink extends Binder {
             reply.writeInt(Math.round(29*density));
             reply.writeTypedObject(fd,0);
             FileDescriptor old=current;
-            streaming=null;agreedDown=0;
+            streaming=null;agreedDown=0;exclusive="waiting";
             current=local;
             if (old!=null) {
                 try {Os.shutdown(old,OsConstants.SHUT_RDWR);} catch(Throwable ignored){}
@@ -482,10 +502,10 @@ final class QuickstepLink extends Binder {
                     link.icons.detach();
                     b.putInt(8,MAGIC).putInt(12,options&(CAP_STREAM|CAP_GATE|CAP_EXCLUSIVE))
                             .putFloat(32,Math.round(21*density)).putFloat(36,Math.round(96*density)).putFloat(40,
-                                    !requestedPolicy ? 0f : acceptsExclusive(options) ? 1f : -1f);
+                                    requestedPolicy && acceptsExclusive(options) ? 1f : 0f);
                     if(Os.write(fd,packet,0,FRAME)!=FRAME) break;
                     if((flags&CAP_STREAM)!=0 && current==fd) streaming=fd;
-                    configureEdge(requestedPolicy);
+                    sendEdgePolicy();
                     connections++;
                     guard.changed();
                     status="connected";
@@ -568,7 +588,7 @@ final class QuickstepLink extends Binder {
                 }
                 if(action==STATE) {
                     flags=options;edgePinned=b.getInt(12);iconPinned=(int)b.getLong(16);
-                    configureEdge(requestedPolicy);
+                    sendEdgePolicy();
                     continue;
                 }
                 if(action==ICON) {

@@ -10,6 +10,7 @@
 #include <android/log.h>
 #include <pthread.h>
 #include <algorithm>
+#include <cerrno>
 #include <iterator>
 #include <sys/timerfd.h>
 
@@ -125,7 +126,7 @@ static void dispatch(void* self,uintptr_t a,uintptr_t b,void* event) {
             const int h=screenHeight.load(),w=screenWidth.load(),band=bottomPx.load();
             float y=rawY(event,0),x=rawX(event,0);
             if(w>=320 && h>=320 && band>0 && y>=h-band && y<h && x>=0 && x<w && downTime(event)>0){
-                int surface=channel.surface(0,downTime(event),eventTime(event));
+                int surface=channel.bottomSurface(downTime(event),eventTime(event));
                 routed={downTime(event),self,surface};
                 if(surface)nbChoice.set(0);
             }
@@ -166,7 +167,7 @@ struct EdgeSequence {
     int side=-1;
     float x=0;
     int checks=0;
-    bool taken=false,hiddenDown=false,deferred=false,nativeSurface=false;
+    bool taken=false,hiddenDown=false,deferred=false;
     int64_t possibleAt=0;
 };
 static thread_local EdgeSequence edge{};
@@ -186,20 +187,13 @@ static void edgeTouch(void* self,const void* e) {
         if(connected.load())publishOrigin();
         edge={};
         edge.view=self;edge.down=downTime(e);
-        if(channel.surface(1,edge.down,eventTime(e))){
-            edge.nativeSurface=true;
-            realEdge(self,e);
-            return;
-        }
+        // Only dispatch() may ask for the native bottom channel. A HOME
+        // focus snapshot can lag an app launch. It must never admit the
+        // launcher side recognizer, even for the first frame of the drag.
         edge.hiddenDown=edge.taken=true;
         const float x=rawX(e,0);
         if(x<channel.gateWidth.load() || x>=screenWidth.load()-channel.gateWidth.load())
             channel.heldEdges++;
-        return;
-    }
-    if(kind!=DOWN && edge.nativeSurface && edge.view==self && edge.down==downTime(e)){
-        realEdge(self,e);
-        if(kind==UP || kind==CANCEL)edge={};
         return;
     }
     if(kind!=DOWN && edge.hiddenDown && edge.view==self && edge.down==downTime(e)){
@@ -479,8 +473,13 @@ static void* init(void*){
         if(homeSite.load()){attachEdge();break;}
         usleep(10000);
     }
-    for(int i=0;i<14 && (caps.load()&64);++i){
-        usleep(180000);
+    // Under memory pressure Flutter can map its snapshot after the first
+    // few seconds. Retry only while no matching entry has been touched.
+    constexpr int delaysMs[]={180,180,180,180,250,350,500,750,1000,1500,2000,3000,5000,8000,12000,16000};
+    for(int delay:delaysMs){
+        if(!(caps.load()&64))break;
+        timespec wait{delay/1000,(delay%1000)*1000000L};
+        while(nanosleep(&wait,&wait)!=0 && errno==EINTR){}
         if(attachHomeChoice())break;
     }
     return nullptr;

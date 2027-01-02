@@ -13,11 +13,11 @@ import kotlin.math.roundToInt
 
 internal data class BallColors(val fill: Int, val ink: Int)
 
-internal fun ballColors(context: Context, style: GestureStyle): BallColors {
+internal fun ballColors(context: Context, style: GestureStyle, bright: Boolean? = null): BallColors {
     val night = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
         Configuration.UI_MODE_NIGHT_YES
     if (style.monochrome()) {
-        return if (style.whiteBase(night)) BallColors(Color.WHITE, Color.BLACK)
+        return if (style.whiteBase(night, bright)) BallColors(Color.WHITE, Color.BLACK)
                else BallColors(Color.BLACK, Color.WHITE)
     }
     return when (style.get(PALETTE)) {

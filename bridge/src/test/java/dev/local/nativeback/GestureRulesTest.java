@@ -13,7 +13,7 @@ public final class GestureRulesTest {
     }
     @Test public void yieldVerticalOrOutward() {
         assertEquals(DROP,direction(-31,3,18,45,1));
-        assertEquals(DROP,direction(17,20,18,45,1));
+        assertEquals(WAIT,direction(17,20,18,45,1));
         assertEquals(DROP,direction(24,-51,18,45,1));
     }
     @Test public void yieldLongPressAndMultitouch() {
@@ -53,5 +53,20 @@ public final class GestureRulesTest {
         assertFalse(allowed("probe","dev.local.backprobe","dev.local.backprobe.Demo"));
         assertTrue(allowed("probe","dev.local.backprobe","dev.local.backprobe.Observer"));
         assertTrue(allowed("probe","dev.local.backprobe","dev.local.backprobe.Root"));
+    }
+    @Test public void immersivePortraitOnlyDropsHiddenFlagInForceMode(){
+        assertEquals(0x840L,edgeFlags(0x842L,1200,2608,true));
+        assertEquals(0x842L,edgeFlags(0x842L,1200,2608,false));
+        assertEquals(2L,edgeFlags(2L,0,0,true));
+    }
+    @Test public void instantReleaseNeverRetargets(){
+        long a=(1L<<32)+42,b=a+1;
+        assertTrue(sameReleaseTarget(a,a,a,true,true,true));
+        assertFalse(sameReleaseTarget(a,a,b,true,true,true));
+        assertFalse(sameReleaseTarget(a,b,b,true,true,true));
+        assertFalse(sameReleaseTarget(a,a,a,false,true,true));
+        assertFalse(sameReleaseTarget(a,a,a,true,false,true));
+        assertFalse(sameReleaseTarget(a,a,a,true,true,false));
+        assertFalse(sameReleaseTarget(0,0,0,true,true,true));
     }
 }

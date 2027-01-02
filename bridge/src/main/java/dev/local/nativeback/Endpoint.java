@@ -27,6 +27,7 @@ final class Endpoint {
     private volatile EdgeInput input;
     private volatile boolean cleared;
     private volatile boolean statusReceiver;
+    private boolean resuming;
     // Only an app signed with this module's key may query its local capabilities.
     // Return bit flags and module version only. No task, package or input data.
     private void registerStatus(android.content.Context context){
@@ -39,11 +40,16 @@ final class Endpoint {
                     // Reflect a just-saved setting before the next physical DOWN. This
                     // receiver accepts only callers with the private signature permission.
                     Shell host=shell;
+                    if(host!=null && quick.guard.paused() && !resuming &&
+                            request.getBooleanExtra("resumeAfterCrash",false)){
+                        resuming=true;
+                        check(host,true);
+                    }
                     if(cleared && host!=null && input!=null && "none".equals(fault)) {
                         try { host.enabled(); } catch(Exception unavailable) { return; }
                     }
-                    int bits=quick.capabilities();
-                    if(cleared && input!=null && "none".equals(fault))bits|=RuntimeFlags.GESTURE;
+                    int bits=quick.capabilities()|quick.guard.reason();
+                    if(cleared && quick.inputReady() && "none".equals(fault))bits|=RuntimeFlags.GESTURE;
                     if(route.separate())bits|=RuntimeFlags.SEPARATE;
                     setResult(BuildConfig.VERSION_CODE,Integer.toString(bits),null);
                 }
@@ -59,11 +65,13 @@ final class Endpoint {
     volatile boolean active;
     volatile int ownerSide=-1;
     volatile long releaseTime;
+    volatile boolean layerReady;
+    volatile int layerFixes,layerErrors;
     volatile String placement="stock";
     volatile int mirroredPages, mirroredTasks, mirrorFrames;
 
     boolean ownsBack() {
-        if(shell==null || ownerSide<0 || !"none".equals(fault)) return false;
+        if(shell==null || quick.guard.paused() || ownerSide<0 || !"none".equals(fault)) return false;
         if(active) return true;
         long elapsed=android.os.SystemClock.uptimeMillis()-releaseTime;
         return releaseTime>0 && elapsed>=0 && elapsed<440 && (actualType==1 || actualType==2 || actualType==3);
@@ -85,14 +93,36 @@ final class Endpoint {
             reset.invoke(next.background);
             if (resets.get()<=before) throw new IllegalStateException("status bar guard");
             shell=next;
-            new Thread(() -> {
-                try {
-                    if (!next.preflight(systemUiLoader)) return;
-                    cleared=true;
-                    timer.post(this::wire);
-                } catch(Throwable t) { failure("preflight",t); }
-            },"NativeBackCheck").start();
+            check(next,false);
         } catch (Throwable t) { failure("attach",t); }
+    }
+
+    private void check(Shell target,boolean resume) {
+        new Thread(()->{
+            try {
+                boolean ok=target.preflight(systemUiLoader,resume);
+                timer.post(()->{
+                    resuming=false;
+                    if(!ok || shell!=target || quick.guard.paused())return;
+                    cleared=true;
+                    wire();
+                });
+            } catch(Throwable t) {
+                timer.post(()->resuming=false);
+                failure("preflight",t);
+            }
+        },"NativeBackCheck").start();
+    }
+
+    void pauseForSafety(){
+        timer.post(()->{
+            if(!quick.guard.paused())return;
+            cleared=false;
+            if(shell!=null)shell.suspendForCrash();
+            EdgeInput old=input;
+            input=null;
+            if(old!=null)old.dispose();
+        });
     }
 
     synchronized void edge(Object handler) {
@@ -105,11 +135,10 @@ final class Endpoint {
     }
 
     private void wire() {
-        if (!cleared || edge==null || shell==null || input!=null || !"none".equals(fault)) return;
+        if (!cleared || quick.guard.paused() || edge==null || shell==null || input!=null || !"none".equals(fault)) return;
         try {
             input=new EdgeInput(this,edge);
             input.install();
-            quick.inputInstalled();
         } catch(Throwable t) { failure("wire",t); }
     }
 
@@ -122,6 +151,7 @@ final class Endpoint {
                     .append("@").append(stack[i].getLineNumber());
         }
         fault=s.toString();
+        quick.inputStopped();
         Log.w("NativeBack",fault,t);
         timer.post(() -> { if(input!=null) input.dispose(); });
     }
@@ -137,6 +167,7 @@ final class Endpoint {
                 +" allowed="+(current==null?"none":current.reason)
                 +" sides="+left+","+right+" empty="+empty+" retry="+retries+" restored="+restored
                 +" anchors="+continuity+" jump="+largestJump
+                +" freeformLayers="+layerReady+","+layerFixes+","+layerErrors
                 +" placement="+placement+" mirrors="+mirroredPages+","+mirroredTasks+","+mirrorFrames
                 +" callbacks="+(current==null?"off":current.appGestures+","+current.shellProgress)
                 +" homeRunner="+(current!=null && current.homeRunner)

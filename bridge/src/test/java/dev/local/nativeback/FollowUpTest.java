@@ -76,7 +76,15 @@ public final class FollowUpTest {
         assertFalse(s.sample(1,Float.NaN,true));
         assertFalse(s.take(A,1070));
         assertTrue(s.sample(312,766,true));
-        assertFalse(s.take(A,1880));
+        assertTrue(s.take(A,18000)); // still held, no wall-clock release
+        FollowUp released=next();
+        assertTrue(released.sample(322,700,true));
+        assertTrue(released.release(true,18000));
+        assertFalse(released.take(A,18000+FollowUp.MAX_AGE));
+        FollowUp fresh=next();
+        assertTrue(fresh.sample(322,700,true));
+        assertTrue(fresh.release(true,18000));
+        assertTrue(fresh.take(A,18001));
     }
     @Test public void preserveShortAndNonstandardAnimations() {
         assertEquals(90,FollowUp.duration(90,15));

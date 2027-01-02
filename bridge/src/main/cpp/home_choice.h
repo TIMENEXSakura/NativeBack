@@ -60,7 +60,7 @@ struct alignas(16) HomeChoice {
     void set(int value){
         uint64_t now,speed;
         asm volatile("mrs %0, cntfrq_el0\nisb\nmrs %1, cntvct_el0":"=r"(speed),"=r"(now));
-        const uint64_t expire=value==1 ? now+speed*13 : value?now+speed*3/4:0;
+        const uint64_t expire=value==1 ? UINT64_MAX : value?now+speed*3/4:0;
         __atomic_store_n(&until,expire,__ATOMIC_RELEASE);
         __atomic_store_n(&phase,uint32_t(value),__ATOMIC_RELEASE);
     }

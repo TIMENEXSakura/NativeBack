@@ -77,7 +77,7 @@ public final class GestureStyleTest {
         assertEquals(3, GestureStyle.MONO_NORMAL);
         assertFalse(new GestureStyle(new int[]{0}).monochrome());
         assertFalse(new GestureStyle(new int[]{2}).monochrome());
-        assertFalse(new GestureStyle(new int[]{4}).monochrome());
+        assertFalse(new GestureStyle(new int[]{5}).monochrome());
         GestureStyle old = new GestureStyle(new int[]{1});
         assertTrue(old.monochrome());
         assertFalse(old.whiteBase(false));
@@ -100,7 +100,7 @@ public final class GestureStyleTest {
 
     @Test public void glassDirectionDoesNotReplaceTheNormalPalette() {
         int[] raw = new int[GestureStyle.Option.values().length];
-        for (int palette = 0; palette <= 3; palette++) for (int inverse = 0; inverse <= 1; inverse++) {
+        for (int palette = 0; palette <= GestureStyle.MONO_AUTO; palette++) for (int inverse = 0; inverse <= 1; inverse++) {
             raw[PALETTE.ordinal()] = palette;
             raw[INVERT.ordinal()] = inverse;
             raw[LIQUID.ordinal()] = 1;
@@ -113,7 +113,7 @@ public final class GestureStyleTest {
             assertEquals(palette, plain.get(PALETTE));
             assertEquals(inverse, plain.get(INVERT));
             if (plain.monochrome()) {
-                assertEquals(palette == GestureStyle.MONO_NORMAL, plain.whiteBase(false));
+                assertEquals(palette != GestureStyle.MONO_INVERSE, plain.whiteBase(false));
                 assertEquals(palette == GestureStyle.MONO_INVERSE, plain.whiteBase(true));
             }
         }

@@ -138,6 +138,15 @@ s=s.replace("            entryToActiveDelay = dynamicDelay()", """            en
             }""")
 s=s.replace("            MotionEvent.ACTION_UP -> {", """            MotionEvent.ACTION_UP -> {
                 clearThreshold()""")
+# A voluntary reversal must use the same exit spring as an ordinary user
+# cancellation. ACTION_CANCEL is reserved for an external interruption.
+s=s.replace("    fun onMotionEvent(event: MotionEvent) {", """    fun retractGesture() {
+        clearThreshold()
+        if (currentState != GestureState.GONE) updateArrowState(GestureState.CANCELLED)
+        velocityTracker = null
+    }
+
+    fun onMotionEvent(event: MotionEvent) {""")
 write('BackPanelController.kt',s)
 
 # Apply the NativeBack appearance and runtime blur adapter to generated code.

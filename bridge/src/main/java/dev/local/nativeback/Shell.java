@@ -1,7 +1,6 @@
 package dev.local.nativeback;
 
 import android.app.ActivityManager;
-import android.app.ApplicationExitInfo;
 import android.app.KeyguardManager;
 import android.content.ComponentName;
 import android.content.Context;
@@ -123,8 +122,17 @@ final class Shell {
             if(key!=0)registeredOverview=ComponentName.unflattenFromString(res.getString(key));
         }catch(RuntimeException unavailable){}
     }
-    // Called by the private Quickstep worker for primary touchscreen DOWN only.
-    // Do not cache a foreground activity across gestures or query it on each MOVE.
+    // Classify the very same root-task snapshot that is used for routing. Never
+    // infer a launcher surface just from the package (settings are app windows).
+    private int surface(Object task,ComponentName top,int kind) throws Exception {
+        if(!AppPolicy.HOME.equals(top.getPackageName()))return LauncherSurface.APP;
+        Class<?> tc=task.getClass();
+        ComponentName recents=route.stockRecents();
+        return LauncherSurface.resolve(top.getPackageName(),top.getClassName(),
+                tc.getField("userId").getInt(task),(int)tc.getMethod("getDisplayId").invoke(task),
+                kind,top.equals(registeredHome),top.equals(recents) || top.equals(registeredOverview));
+    }
+    // This path is for the physical swipe-up receiver only.
     int launcherSurface(){
         try{
             Object task=focusedTask.invoke(activityTasks);
@@ -132,15 +140,17 @@ final class Shell {
             Class<?> tc=task.getClass();
             ComponentName top=(ComponentName)tc.getField("topActivity").get(task);
             if(top==null)return -1;
-            if(!AppPolicy.HOME.equals(top.getPackageName()))return LauncherSurface.APP;
-            ComponentName recents=route.stockRecents();
-            return LauncherSurface.resolve(top.getPackageName(),top.getClassName(),
-                    tc.getField("userId").getInt(task),(int)tc.getMethod("getDisplayId").invoke(task),
-                    (int)tc.getMethod("getActivityType").invoke(task),top.equals(registeredHome),
-                    top.equals(recents) || top.equals(registeredOverview));
+            return surface(task,top,(int)tc.getMethod("getActivityType").invoke(task));
         }catch(Exception unavailable){return -1;}
     }
-    boolean preflight(ClassLoader systemUiLoader) throws Exception {
+    void suspendForCrash(){
+        healthy=false;
+        force=false;
+        mode="safe";
+        reason=quick.guard.state();
+        quick.inputStopped();
+    }
+    boolean preflight(ClassLoader systemUiLoader,boolean resume) throws Exception {
         PackageManager pm=context.getPackageManager();
         PackageInfo module=pm.getPackageInfo(MODULE,0);
         // Detect a stale module in a still-running host. Host package versions
@@ -150,15 +160,9 @@ final class Shell {
             return false;
         }
         installedAt=module.lastUpdateTime;
-        ActivityManager am=context.getSystemService(ActivityManager.class);
-        for (ApplicationExitInfo exit:am.getHistoricalProcessExitReasons(UI,0,32)) {
-            if (!UI.equals(exit.getProcessName()) || exit.getTimestamp()<installedAt) continue;
-            int r=exit.getReason();
-            if (r==ApplicationExitInfo.REASON_CRASH || r==ApplicationExitInfo.REASON_CRASH_NATIVE
-                    || r==ApplicationExitInfo.REASON_ANR) {
-                mode="tripped";
-                return false;
-            }
+        if(!quick.guard.attach(context,installedAt,resume)){
+            suspendForCrash();
+            return false;
         }
         // WM Shell is a shared library on this phone. Its parent loader
         // cannot see the MIUIX classes packaged in SystemUI itself.
@@ -170,17 +174,17 @@ final class Shell {
             android.util.Log.w("NativeBack","MIUIX binding unavailable",t);
         }
         loadSurfaces(pm);
-        quick.guard.attach(context,installedAt);
         healthy=true;
         return enabled();
     }
 
     boolean enabled() throws Exception {
-        if (!healthy) return false;
+        if (!healthy || quick.guard.paused()) return false;
         PackageManager pm=context.getPackageManager();
         PackageInfo pkg=pm.getPackageInfo(MODULE,0);
         if (installedAt!=pkg.lastUpdateTime || pkg.applicationInfo==null || !pkg.applicationInfo.enabled) {
             healthy=false;
+            quick.inputStopped();
             mode="changed";
             return false;
         }
@@ -194,6 +198,32 @@ final class Shell {
         return true;
     }
 
+    boolean keyguardLocked() {
+        KeyguardManager km=context.getSystemService(KeyguardManager.class);
+        return km!=null && km.isKeyguardLocked();
+    }
+
+    // Separate from eligibleFocus: never enable Home, recents, or an unlocked
+    // predictive preview while a secure camera or other show-when-locked app is up.
+    Focus lockFocus() throws Exception {
+        if(!enabled() || !force || !keyguardLocked())return null;
+        PowerManager pm=context.getSystemService(PowerManager.class);
+        if(pm==null || !pm.isInteractive() ||
+                Settings.Global.getInt(context.getContentResolver(),"force_fsg_nav_bar",0)!=1)return null;
+        Object t=focusedTask.invoke(activityTasks);
+        if(t==null)return null;
+        Class<?> tc=t.getClass();
+        ComponentName page=(ComponentName)tc.getField("topActivity").get(t);
+        if(page==null || !GestureRules.allowed(mode,page.getPackageName(),page.getClassName()))return null;
+        int kind=(int)tc.getMethod("getActivityType").invoke(t);
+        ComponentName home=route.target();
+        boolean desktop=AppPolicy.HOME.equals(page.getPackageName()) || home!=null && home.equals(page);
+        if(!GestureRules.lockWindow((int)tc.getMethod("getDisplayId").invoke(t),kind,
+                (int)tc.getMethod("getWindowingMode").invoke(t),tc.getField("isVisible").getBoolean(t),
+                tc.getField("isFocused").getBoolean(t),desktop,force,pm.isInteractive()))return null;
+        long key=taskKey(t);
+        return key==0?null:new Focus(key,page);
+    }
     boolean unlocked() {
         KeyguardManager km=context.getSystemService(KeyguardManager.class);
         PowerManager pm=context.getSystemService(PowerManager.class);
@@ -208,7 +238,9 @@ final class Shell {
         int id=tc.getField("taskId").getInt(task),user=tc.getField("userId").getInt(task);
         return user<0 || id<0 ? 0 : ((user+1L)<<32)|id;
     }
-    record Focus(long task,ComponentName page){}
+    record Focus(long task,ComponentName page,int surface,boolean freeform){
+        Focus(long task,ComponentName page){this(task,page,LauncherSurface.APP,false);}
+    }
     long eligibleTask() throws Exception {
         Focus focus=eligibleFocus();
         return focus==null?0:focus.task();
@@ -219,26 +251,40 @@ final class Shell {
         if (task==null) {reason="noTop"; return null;}
         Class<?> tc=task.getClass();
         ComponentName top=(ComponentName)tc.getField("topActivity").get(task);
-        if (top==null || !GestureRules.allowed(mode,top.getPackageName(),top.getClassName())) {
+        if(top==null){reason="noTop";return null;}
+        int kind=(int)tc.getMethod("getActivityType").invoke(task);
+        int surface=force ? surface(task,top,kind) : LauncherSurface.APP;
+        boolean launcher=LauncherSurface.systemEdge(surface,force,route.separate());
+        if (!launcher && !GestureRules.allowed(mode,top.getPackageName(),top.getClassName())) {
             reason="outside";return null;
         }
-        int kind=(int)tc.getMethod("getActivityType").invoke(task);
         ComponentName destination=route.target();
         boolean settings=GestureRules.launcherSettings(top.getPackageName(),top.getClassName());
         if(settings && taskKey(task)>>>32!=1) {reason="profile";return null;}
         boolean thirdHome=kind==2 && (settings || destination!=null && destination.getPackageName().equals(top.getPackageName()))
                 && "enabled".equals(mode) && (taskKey(task)>>>32)==1;
-        if ((int)tc.getMethod("getDisplayId").invoke(task)!=0 ||
-                (int)tc.getMethod("getWindowingMode").invoke(task)!=1 ||
-                (kind!=1 && !thirdHome)) {
+        int display=(int)tc.getMethod("getDisplayId").invoke(task);
+        int windowMode=(int)tc.getMethod("getWindowingMode").invoke(task);
+        boolean freeform=windowMode==5 && !launcher && GestureRules.freeformEdge(display,windowMode,kind,
+                tc.getField("isFocused").getBoolean(task),tc.getField("isVisible").getBoolean(task));
+        if (display!=0 || (windowMode!=1 && !freeform) ||
+                (kind!=1 && !thirdHome && !launcher)) {
             reason="window";return null;
         }
         List<?> types=(List<?>)supported.get(registry);
         homeRunner=types.contains(1);
         if (adapter.get(c)==null || !types.contains(2) || !types.contains(3)) {reason="runners";return null;}
-        reason="ok";
+        reason=freeform?"freeform":"ok";
         long key=taskKey(task);
-        return key==0?null:new Focus(key,top);
+        return key==0?null:new Focus(key,top,surface,freeform);
+    }
+
+    boolean sameFreeform(long key,ComponentName page) {
+        try {
+            Focus current=eligibleFocus();
+            return current!=null && GestureRules.sameFreeform(key,current.task(),current.freeform(),
+                    page.equals(current.page()));
+        } catch(Exception unavailable) {return false;}
     }
 
     ComponentName currentPage(long key) {
@@ -407,8 +453,8 @@ final class Shell {
         if("dev.local.backprobe".equals(page.getPackageName()))return "dev.local.backprobe.Root".equals(page.getClassName());
         return LauncherRoute.flag(context,Stage.HomeV6.class);
     }
-    void start(float x,float y,int edge,int width) throws Exception {
-        ensureHome();
+    void start(float x,float y,int edge,int width,boolean freeform) throws Exception {
+        if(!freeform)ensureHome();
         Resources r=context.getResources();
         TypedValue factor=new TypedValue();
         r.getValue(0x1050098,factor,true);

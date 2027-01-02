@@ -32,8 +32,21 @@ public final class Entry extends XposedModule {
     }
 
     @Override public synchronized void onPackageReady(PackageReadyParam pkg) {
-        if(installed || process==null || !process.equals(pkg.getPackageName()))return;
+        if(installed || process==null)return;
+        if(SidebarSearch.PKG.equals(pkg.getPackageName())){
+            if(SidebarSearch.matches(process,pkg.getPackageName())){
+                installed=true;
+                SidebarSearch.install(this,pkg.getClassLoader());
+            }
+            return;
+        }
+        if(!process.equals(pkg.getPackageName()))return;
         if(!sysui){
+            if(ScreenshotFocus.PACKAGE.equals(process)){
+                installed=true;
+                ScreenshotFocus.install(this,pkg.getClassLoader());
+                return;
+            }
             if(!AppPolicy.HOME.equals(process) && pkg.isFirstPackage()){
                 installed=true;NativeOptIn.install(this,process,pkg.getApplicationInfo());
             }
@@ -47,6 +60,8 @@ public final class Entry extends XposedModule {
             Class<?> edge = loader.loadClass(UI+".navigationbar.gestural.EdgeBackGestureHandler");
             Method dump = controller.getDeclaredMethod("dump", PrintWriter.class, String.class);
             VisualOptions.attach(this);
+            try { StatusIconTone.attach(this,loader); }
+            catch(Throwable ignored) { /* Screen sampling and theme remain independent. */ }
             link = new Endpoint(loader);
             try {link.overview.install(this,loader);}
             catch(Throwable ignored){Log.w(TAG,"Optional recents commands unavailable");}
@@ -107,6 +122,8 @@ public final class Entry extends XposedModule {
             });
             for (Method m:routes.prepare.getDeclaringClass().getDeclaredMethods())
                 if(m.getName().equals("startAnimation")) deoptimize(m);
+            try {new FreeformLayers(this,loader,link);}
+            catch(Throwable unsupported) {Log.w(TAG,"Freeform decor unavailable",unsupported);}
             try {new PagePlacement(link).install(this,loader);}
             catch(Throwable unsupported) {link.placement="unavailable";}
             for (String key : new String[]{"onInit", "getBackAnimationImpl"}) {

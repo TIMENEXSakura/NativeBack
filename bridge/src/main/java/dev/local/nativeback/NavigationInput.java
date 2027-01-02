@@ -95,7 +95,7 @@ final class NavigationInput {
                 if(!route.valid(home) || shell.liftedTask(home)!=task || !HomePolicy.allowBottom(flags.get())) {
                     passes++;clear();return true;
                 }
-                monitor.claim();
+                if(!monitor.claim(e)){passes++;clear();return true;}
                 tracking=true;
                 claims++;
                 if(!horizontal && task>0 && runner!=null)live=runner.drag(home,task,w,h,down);
@@ -181,6 +181,9 @@ final class NavigationInput {
         if(tracking)cancels++;
         if(live!=null)live.cancel();
         clear();
+    }
+    void interruptInput() {
+        if(down!=0)cancel();
     }
     void reset() {
         serial++;

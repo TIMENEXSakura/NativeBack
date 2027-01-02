@@ -13,6 +13,9 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.view.Display;
 import android.view.Gravity;
+import android.view.InputEvent;
+import android.view.KeyEvent;
+import android.view.KeyCharacterMap;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
@@ -44,7 +47,10 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
     private final Context stripContext;
     private final WindowManager wm;
     private final Exclusions exclusions=new Exclusions();
+    private final SidebarGuard sidebar=new SidebarGuard();
+    private int sidebarPasses,freeformClaims,freeformLost;
     private final BackPanelController panel;
+    private final BallSampling tones;
     private final Point size=new Point();
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final float slop;
@@ -58,12 +64,20 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
     private volatile int claims,stale,wideLeft,wideRight,wideHidden,wideBlocked;
     private int rotation;
     private volatile int lag,slowest,lastCost,defers,busy;
+    private volatile int homeEdges,overviewEdges,launchEdges,focusMisses;
     private volatile Drag owner,pending;
     private volatile FollowUp.Previous previous;
     private volatile int queued,attached,early,lifted,aborted,waitMs,retimed,misses;
     private volatile String chain="idle";
     private boolean trigger;
     private int panelSide=-1;
+    private volatile int instantBack,instantDropped;
+    private volatile int pullCancels,diagonalClaims,shadeClosed,controlClosed,overlayCancelled;
+    private Method collapsePanels;
+    private volatile int homeBack;
+    private volatile int lockClaims,lockSent,lockDropped;
+    private volatile String lockStatus="idle";
+    private Method injectBack,displayBack;
 
     EdgeInput(Endpoint link,Object edge) throws Exception {
         this.link=link;
@@ -86,6 +100,7 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
         Context pc=display.createWindowContext(PANEL_TYPE,null);
         WindowManager pw=pc.getSystemService(WindowManager.class);
         panel=new BackPanelController(pc,pw,new Handler(Looper.getMainLooper()));
+        tones=new BallSampling(handler,l,panel::sceneLight);
         pilfer=InputManager.class.getMethod("pilferPointers",IBinder.class);
         getRoot=View.class.getMethod("getViewRootImpl");
         getToken=getRoot.getReturnType().getMethod("getInputToken");
@@ -95,7 +110,12 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
     }
 
     String report() {
+        AospEdgeMonitor current=monitor;
         return "input="+status+" exclusions="+exclusions.ready()+" decision="+decision
+                +" freeform="+freeformClaims+","+freeformLost+" sidebar="+sidebar.report()+" sidebarPasses="+sidebarPasses
+                +(current==null?"":" "+current.report())
+                +" statusTone="+StatusIconTone.ready()+" "+tones.report()
+                +" launcherEdges="+homeEdges+","+overviewEdges+","+launchEdges+","+focusMisses
                 +" claims="+claims+" stale="+stale+" panel="+panel.phase()+" side="+panelSide
                 +" wide="+wideLeft+","+wideRight+","+wideHidden+","+wideBlocked
                 +" frames="+panel.frameCount()+" ballBlurFrames="+panel.blurFrames()
@@ -109,7 +129,7 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
                 +" response="+VisualOptions.active.get(GestureStyle.Option.CURVE)
                 +" force="+shell.force+" timing="+lag+","+lastCost+","+slowest+","+busy+","+defers
                 +" parallel="+queued+","+attached+","+early+","+lifted+","+aborted+","+waitMs+","+retimed
-                +" chain="+chain+" misses="+misses;
+                +" homeBack="+homeBack+" overlays="+shadeClosed+","+controlClosed+","+overlayCancelled+" pullCancels="+pullCancels+" diagonalClaims="+diagonalClaims+" lockedEdge="+lockClaims+","+lockSent+","+lockDropped+","+lockStatus+" instantBack="+instantBack+","+instantDropped+" chain="+chain+" misses="+misses;
     }
 
     private int dp(int n) {
@@ -145,6 +165,7 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
         rotation=screen.getRotation();
         link.quick.feed.display(size.x,size.y,dp(29));
         exclusions.register();
+        sidebar.register();
         panel.setBackCallback(this);
         panel.prepare();
         panel.setDisplaySize(size);
@@ -152,23 +173,47 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
         panelAdded=true;
         left=new Edge(0);
         right=new Edge(1);
-        AospEdgeMonitor aosp=new AospEdgeMonitor();
-        try {
-            aosp.open(edge.getClass().getClassLoader(),this::inputEvent);
-            monitor=aosp;
-            status="edge-swipe";
-        } catch(Throwable unavailable) {
-            aosp.close();
-            wm.addView(left,strip(0));
-            wm.addView(right,strip(1));
-            status="strips-"+unavailable.getClass().getSimpleName();
-        }
+        monitor=new AospEdgeMonitor();
+        monitor.display(size.x,size.y,dp(21),dp(96),dp(29));
         dm.registerDisplayListener(this,handler);
-        if(monitor!=null) {
-            try {lift=new NavigationInput(link,monitor,()->(long)stateFlags.invoke(sysUiState));}
-            catch(Throwable error){link.route.fault("shelf",error);}
-        }
-        link.route.attach(lift);
+        try {monitor.open(edge.getClass().getClassLoader(),this::inputEvent,this::discardQueue,this::monitorReady);}
+        catch(Throwable unavailable){monitorReady(unavailable);}
+    }
+    private void monitorReady(Throwable unavailable) {
+        if(disposed || link.quick.guard.paused() || !"none".equals(link.fault))return;
+        try {
+            if(unavailable==null){
+                status="edge-swipe";
+                try {lift=new NavigationInput(link,monitor,()->(long)stateFlags.invoke(sysUiState));}
+                catch(Throwable error){link.route.fault("shelf",error);}
+            }else{
+                monitor.close();
+                monitor=null;
+                wm.addView(left,strip(0));
+                wm.addView(right,strip(1));
+                status="strips-"+unavailable.getClass().getSimpleName();
+            }
+            link.route.attach(lift);
+            link.quick.inputInstalled();
+        } catch(Throwable error){link.failure("wireInput",error);}
+    }
+
+    private void discardQueue(){
+        if(disposed)return;
+        try {
+            if(lift!=null)lift.interruptInput();
+            tones.stop();
+            cancel();
+            if(pending!=null)abandon(pending,"overload");
+            if(stream!=null && stream.possible!=null){
+                link.quick.disarm(stream.possible.downTime);
+                stream.possible=null;
+            }
+            stream=null;
+            previous=null;
+            if(monitor!=null)monitor.batching(true);
+            decision="inputOverflow";
+        } catch(Throwable error){link.failure("resetInput",error);}
     }
     private void inputEvent(MotionEvent e) {
         if(disposed || monitor==null) return;
@@ -176,6 +221,7 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
             int a=e.getActionMasked();
             if(lift!=null && lift.event(e,size.x,size.y,owner==null && pending==null && !blocked.get()))return;
             if(a==MotionEvent.ACTION_DOWN) {
+                tones.stop();
                 if(owner!=null) cancel();
                 if(pending!=null) abandon(pending,"newDown");
                 stream=null;
@@ -205,6 +251,7 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
             if (now.equals(size) && nextRotation==rotation) return;
             if(lift!=null)lift.reset();
             rotation=nextRotation;
+            tones.stop();
             cancel();
             if(pending!=null) abandon(pending,"display");
             previous=null;
@@ -215,7 +262,10 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
             if(monitor==null) {
                 wm.updateViewLayout(left,strip(0));
                 wm.updateViewLayout(right,strip(1));
-            } else monitor.batching(true);
+            } else {
+                monitor.display(size.x,size.y,dp(21),dp(96),dp(29));
+                monitor.batching(true);
+            }
         } catch(Throwable t) { link.failure("rotation",t); }
     }
     @Override public void onDisplayAdded(int id) {}
@@ -224,7 +274,9 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
     void dispose() {
         if(disposed) return;
         disposed=true;
-        // Detaching an input display is not an opt-out. The next display inherits the user policy.
+        // Relinquish the old channel. A new display inherits the user's preference.
+        link.quick.inputStopped();
+        tones.dispose();
         link.route.dispose();
         status="off";
         pending=null;
@@ -232,6 +284,7 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
         try { cancel(); } catch(Throwable ignored) {}
         try { dm.unregisterDisplayListener(this); } catch(Throwable ignored) {}
         exclusions.close();
+        sidebar.close();
         if(monitor!=null) monitor.close();
         for (View v:new View[]{left,right}) {
             try { if (v!=null && v.getParent()!=null) wm.removeViewImmediate(v); }
@@ -241,12 +294,19 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
     }
 
     private boolean inputAllowed(float x,float y) throws Exception {
+        return inputAllowed(x,y,false);
+    }
+    private boolean inputAllowed(float x,float y,boolean locked) throws Exception {
         if (!exclusions.allows((int)x,(int)y)) {decision="excluded";return false;}
         if (!allowed.getBoolean(edge) || quickstep.getBoolean(edge) || blocked.get()) {
             decision="disabled";return false;
         }
         long state=(long)stateFlags.invoke(sysUiState);
-        long flags=GestureRules.edgeFlags(state,size.x,size.y);
+        if(locked){
+            if(!GestureRules.lockEdgeFlags(state)){decision="lockFlags";lockStatus="flags"+state;return false;}
+            return true;
+        }
+        long flags=GestureRules.edgeFlags(state,size.x,size.y,shell.force);
         if ((boolean)disabled.invoke(null,flags,false) || (state & (1L|4L|64L|2048L))!=0) {
             if(size.x>size.y) wideBlocked++;
             decision="sysui";return false;
@@ -255,46 +315,109 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
         return true;
     }
 
+    private int expandedPanel() throws Exception {
+        return GestureRules.expandedPanel((long)stateFlags.invoke(sysUiState));
+    }
+    private boolean dismissPanel(Drag s){
+        try {
+            if(disposed || !shell.force || s.width!=size.x || s.height!=size.y
+                    || s.locked!=shell.keyguardLocked() || expandedPanel()!=s.overlay)return false;
+            Object bar=shell.context.getSystemService("statusbar");
+            if(bar==null)return false;
+            if(collapsePanels==null)collapsePanels=bar.getClass().getMethod("collapsePanels");
+            collapsePanels.invoke(bar);
+            return true;
+        }catch(Exception unavailable){return false;}
+    }
+
     private Drag candidate(int side,MotionEvent event) throws Exception {
-        if(owner!=null || pending!=null || !inputAllowed(event.getRawX(),event.getRawY())) return null;
+        if(owner!=null || pending!=null)return null;
+        boolean locked=shell.keyguardLocked();
+        int expanded=expandedPanel();
+        if(expanded!=0 && shell.enabled() && shell.force){
+            // The foreground panel owns this stream. Never inject a Back into
+            // whatever app happens to be under the shade.
+            Drag s=new Drag(++seq,side,size.x,size.y,event,false);
+            s.overlay=expanded;s.locked=locked;
+            decision="panelArmed";
+            return s;
+        }
+        if(!inputAllowed(event.getRawX(),event.getRawY(),locked)){
+            if(locked && !"lockFlags".equals(decision))lockStatus=decision;
+            return null;
+        }
+        if(locked){
+            Shell.Focus target=shell.lockFocus();
+            if(target==null){decision=lockStatus="noLockApp";return null;}
+            Drag s=new Drag(++seq,side,size.x,size.y,event,false);
+            s.locked=true;
+            s.task=s.originalTask=target.task();
+            s.startPage=s.boundPage=target.page();
+            decision=lockStatus="armed";
+            return s;
+        }
         Shell.Focus focus=shell.eligibleFocus();
-        long task=focus==null?0:focus.task();
-        if(task==0) {decision=shell.reason;return null;}
+        // At launcher departure DOWN may still name Home or have no foreground
+        // for a frame. Own the edge immediately, bind the destination only on
+        // the first inward MOVE. No callback, pointer claim or back on a tap.
+        boolean gap=focus==null && shell.force && !link.route.separate() && "noTop".equals(shell.reason);
+        if(focus==null && !gap){decision=shell.reason;return null;}
+        boolean confirm=gap || focus.surface()!=LauncherSurface.APP;
+        Drag s=new Drag(++seq,side,size.x,size.y,event,confirm);
+        if(confirm){decision="awaitFocus";return s;}
+        return bind(s,focus)?s:null;
+    }
+    private boolean bind(Drag s,Shell.Focus focus) throws Exception {
+        long task=s.originalTask=focus.task();
+        s.freeform=focus.freeform();
+        if(focus.surface()==LauncherSurface.HOME){
+            // Folders and global search may share Home's activity. Drive the
+            // normal edge indicator but do not request an app preview here.
+            s.workspace=true;
+            s.task=task;
+            s.startPage=s.boundPage=focus.page();
+            return true;
+        }
         FollowUp next=null;
         if(!shell.idle()) {
             FollowUp.Previous last=previous;
-            if(last==null || !last.accepts(task,event.getDownTime()) || !shell.finishing(last.tracker)) {
+            if(s.freeform || s.confirmFocus || last==null || !last.accepts(task,s.downTime) || !shell.finishing(last.tracker)) {
                 busy++;
-                if(!shell.force){decision="busy";return null;}
+                if(!shell.force){decision="busy";return false;}
                 // Keep the new panel gesture, never reuse the previous callback.
-                last=FollowUp.Previous.waiting(task,event.getDownTime());defers++;
+                last=FollowUp.Previous.waiting(task,s.downTime);defers++;
             }
-            next=new FollowUp(last,event.getDownTime());
+            next=new FollowUp(last,s.downTime);
             task=last.destination;
         }
         decision=next==null?"armed":"next";
-        return new Drag(++seq,side,size.x,size.y,event,task,next,focus.page());
+        s.task=task;
+        s.startPage=s.boundPage=focus.page();
+        s.next=next;
+        return true;
     }
 
     private static final class Drag {
         final int id,side,width,height;
         final float startX,startY;
-        final long downTime,task;
-        final FollowUp next;
-        final android.content.ComponentName startPage;
-        android.content.ComponentName boundPage;
+        final long downTime;
+        final boolean confirmFocus;
+        boolean freeform,locked,workspace;
+        int overlay;
+        long task,originalTask;
+        FollowUp next;
+        android.content.ComponentName startPage,boundPage;
         boolean deferred(){return next!=null && next.previous.waitForIdle;}
         OpeningSwipe.Drive opening;
         volatile QuickstepLink.HomeInput desktop;
+        final Pullback pull=new Pullback();
         float travel(float at){return side==0?at-startX:startX-at;}
         boolean sped;
         volatile boolean rejected;
         float x,y;
         boolean opened,sent,recorded;
-        Drag(int id,int side,int width,int height,MotionEvent event,long task,FollowUp next,android.content.ComponentName page) {
-            startPage=page;boundPage=page;
-            this.task=task;
-            this.next=next;
+        Drag(int id,int side,int width,int height,MotionEvent event,boolean confirmFocus) {
+            this.confirmFocus=confirmFocus;
             this.id=id;
             this.side=side;
             this.width=width;
@@ -323,6 +446,10 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
         }
 
         private void receive(MotionEvent e) throws Exception {
+            try { process(e); }
+            finally { if(possible==null) tones.stop(); }
+        }
+        private void process(MotionEvent e) throws Exception {
             int action=e.getActionMasked();
             if (action==MotionEvent.ACTION_DOWN) {
                 possible=null;
@@ -333,6 +460,13 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
                 if((e.getRawX()<size.x*.5f)!=(side==0)) {decision="edgeMismatch";return;}
                 long arrived=SystemClock.uptimeMillis();
                 lag=(int)Math.max(0,arrived-e.getDownTime());
+                // Decide once at DOWN. A drag into or out of the handle keeps its owner.
+                if(sidebar.contains((int)e.getRawX(),(int)e.getRawY())) {
+                    sidebarPasses++;
+                    decision="sidebar";
+                    link.quick.pass(side,e.getDownTime());
+                    return;
+                }
                 possible=candidate(side,e);
                 lastCost=(int)(SystemClock.uptimeMillis()-arrived);
                 slowest=Math.max(slowest,lastCost);
@@ -344,8 +478,17 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
                 link.quick.armed(side,e.getDownTime(),e.getRawY(),stripContext.getResources().getDisplayMetrics().density);
                 // AOSP sets the side and sends DOWN before the panel can become
                 // visible. Relayout while hidden so an old gravity is never drawn.
-                panel.configure(VisualOptions.active);
+                GestureStyle appearance=VisualOptions.active;
+                tones.stop();
+                panel.configure(appearance);
                 panel.refresh();
+                if(appearance.automatic()){
+                    // No Binder read on the touch thread. Apply the currently
+                    // displayed icon contrast while waiting for regional luma.
+                    Boolean hint=StatusIconTone.bright();
+                    if(hint!=null) panel.sceneLight(hint);
+                    tones.begin(e.getDownTime(),size.x,size.y,hint);
+                }
                 panel.setIsLeftPanel(side==0);
                 panelSide=side;
                 forward(e);
@@ -370,22 +513,64 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
                         y-s.startY,slop,e.getEventTime()-s.downTime,1);
                 if (test==GestureRules.WAIT) {link.quick.observed(s.downTime,e.getEventTime(),false);return;}
                 if (test==GestureRules.DROP) {link.quick.disarm(s.downTime);possible=null;decision="pass";return;}
-                if(monitor!=null) monitor.claim();
-                else {
+                if(s.confirmFocus){
+                    Shell.Focus focus=shell.eligibleFocus();
+                    if(focus==null && shell.force && "noTop".equals(shell.reason)
+                            && e.getEventTime()-s.downTime<100) return;
+                    if(focus==null || !LauncherSurface.canConfirm(shell.force,link.route.separate(),focus.task())
+                            || !inputAllowed(s.startX,s.startY) || !bind(s,focus)){
+                        focusMisses++;decision="focusLost";
+                        link.quick.disarm(s.downTime);possible=null;return;
+                    }
+                    if(focus.surface()==LauncherSurface.HOME) homeEdges++;
+                    else if(focus.surface()==LauncherSurface.OVERVIEW) overviewEdges++;
+                    else launchEdges++;
+                }
+                if(s.overlay!=0 && (expandedPanel()!=s.overlay || shell.keyguardLocked()!=s.locked)){
+                    decision="panelChanged";
+                    link.quick.disarm(s.downTime);possible=null;return;
+                }
+                if(s.overlay==0 && s.locked && !sameLockApp(s)){
+                    lockStatus=decision="lockChanged";
+                    link.quick.disarm(s.downTime);possible=null;return;
+                }
+                if(s.freeform && !shell.sameFreeform(s.task,s.boundPage)) {
+                    freeformLost++;decision="freeformLost";
+                    link.quick.disarm(s.downTime);possible=null;return;
+                }
+                if(monitor!=null){
+                    if(!monitor.claim(e)){
+                        link.quick.disarm(s.downTime);possible=null;decision="superseded";return;
+                    }
+                } else {
                     IBinder token=(IBinder)getToken.invoke(getRoot.invoke(this));
                     if (token==null) {link.quick.disarm(s.downTime);possible=null;decision="noToken";return;}
                     pilfer.invoke(im,token);
                 }
                 link.quick.observed(s.downTime,e.getEventTime(),true);
                 claims++;
+                if(y-s.startY>s.travel(x))diagonalClaims++;
+                if(s.locked && s.overlay==0){lockClaims++;lockStatus="tracking";}
+                if(s.freeform)freeformClaims++;
                 start(s);
             }
+            float offset=x-e.getX();
+            for(int i=0;i<e.getHistorySize();i++)
+                s.pull.sample(s.travel(e.getHistoricalX(i)+offset),e.getHistoricalEventTime(i),slop);
             if (action==MotionEvent.ACTION_MOVE) {
+                s.pull.sample(s.travel(x),e.getEventTime(),slop);
                 move(s,e,x,y);
             } else if (action==MotionEvent.ACTION_UP) {
                 possible=null;
-                forward(e);
-                end(s,trigger);
+                s.x=x;s.y=y;
+                if(s.pull.cancel(s.travel(x),e.getEventTime(),slop)){
+                    pullCancels++;
+                    panel.retractGesture();
+                    end(s,false);
+                }else{
+                    forward(e);
+                    end(s,trigger);
+                }
             }
         }
     }
@@ -419,11 +604,8 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
         if(s.side==0) link.left++; else link.right++;
         if(s.width>s.height) {if(s.side==0) wideLeft++; else wideRight++;}
         decision="tracking";
-        handler.postDelayed(()->{
-            if(owner!=s) return;
-            try {link.timeouts++;cancel();}
-            catch(Throwable t) {link.failure("timeout",t);}
-        },12000);
+        // Only a physical terminal, replacement contact, display/session
+        // invalidation or teardown may close an owned gesture. No hold timer.
     }
 
     private void move(Drag s,MotionEvent event,float x,float y) {
@@ -431,6 +613,7 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
         forward(event);
         boolean selected=trigger;
         link.moves++;
+        if(s.locked || s.workspace || s.overlay!=0)return;
         if(pending==s) {
             boolean first=!s.next.sampled;
             if(!s.next.sample(x,y,selected)) {abandon(s,"sample");return;}
@@ -450,9 +633,6 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
     // block it on a transition. runOnIdle may run inline, so always post
     // the transfer back through the input looper before opening the track.
     private void awaitTransition(Drag s) {
-        handler.postAtTime(()->{
-            if(pending==s) abandon(s,"timeout");
-        },s.downTime+FollowUp.MAX_AGE);
         shell.executor.execute(()->{
             if(pending!=s) return;
             try {shell.whenIdle(()->handler.post(()->transfer(s)));}
@@ -470,11 +650,11 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
             }
             if(!shell.idle()) {
                 if(!s.deferred() && !shell.finishing(s.next.previous.tracker)) {abandon(s,"changed");return;}
-                handler.postDelayed(()->transfer(s),9);
+                handler.postDelayed(()->transfer(s),now-s.downTime>850 ? 80 : 9);
                 return;
             }
             Shell.Focus focus=shell.eligibleFocus();
-            if(!inputAllowed(s.startX,s.startY) || focus==null ||
+            if(!inputAllowed(s.startX,s.startY) || focus==null || focus.freeform()!=s.freeform ||
                     (s.deferred() && (!shell.force || !s.startPage.equals(focus.page()))) ||
                     !s.next.take(focus.task(),now)) {
                 abandon(s,"target");return;
@@ -500,6 +680,7 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
         aborted++;
         chain=reason;
         if(owner!=s) return;
+        tones.stop();
         try {signal(s,MotionEvent.ACTION_CANCEL);} catch(Throwable ignored) {}
         owner=null;
         link.quick.disarm(s.downTime);
@@ -543,13 +724,14 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
                 }
                 boolean first=!s.opened;
                 if(first) {
-                    if(s.next!=null && (!shell.idle() || shell.eligibleTask()!=s.task
-                            || !s.boundPage.equals(shell.currentPage(s.task)))) {
+                    if((s.freeform && !shell.sameFreeform(s.task,s.boundPage))
+                            || (s.next!=null && (!shell.idle() || shell.eligibleTask()!=s.task))
+                            || (s.next!=null || s.confirmFocus) && !s.boundPage.equals(shell.currentPage(s.task))) {
                         s.rejected=true;
                         handler.post(()->reject(s,"focus"));
                         return;
                     }
-                    shell.start(s.startX,s.startY,s.side,s.width);
+                    shell.start(s.startX,s.startY,s.side,s.width,s.freeform);
                     s.opened=true;
                 }
                 if(first && s.next!=null) {
@@ -565,7 +747,7 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
                     Object token=shell.retryToken();
                     if(token!=null) {
                         link.empty++;
-                        if(s.next==null) {
+                        if(s.next==null && !s.freeform) {
                             android.content.ComponentName focus=shell.currentPage(s.task);
                             if(s.boundPage.equals(focus)){
                                 s.opening=shell.opening(s.task,focus,s.width,s.height);
@@ -596,13 +778,13 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
     private void record(Drag s) throws Exception {
         link.actualType=shell.type();
         boolean prepared=shell.prepared();
-        if(link.actualType>=0)shell.observed(s.task,s.boundPage,link.actualType,prepared);
+        if(!s.freeform && link.actualType>=0)shell.observed(s.task,s.boundPage,link.actualType,prepared);
         if (prepared) {
             link.prepared++;s.recorded=true;
 
         }
         else if(link.actualType!=-1) {
-            if(link.actualType==1 && owner==s && shell.stockRoot(s.task)) {
+            if(!s.freeform && link.actualType==1 && owner==s && shell.stockRoot(s.task)) {
                 // WM classified this drag as HOME and did not prepare remote
                 // targets. End the query without invoking a second system back.
                 QuickstepLink.HomeInput desktop=link.quick.homeInput(s.downTime,s.side,s.width,s.height);
@@ -643,7 +825,8 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
             shell.executor.execute(()->{
                 try {
                     if (!s.opened || s.recorded || owner!=s || !shell.unlocked()
-                            || !s.boundPage.equals(shell.currentPage(s.task)) || !shell.retry(token)) return;
+                            || (s.freeform ? !shell.sameFreeform(s.task,s.boundPage)
+                                    : !s.boundPage.equals(shell.currentPage(s.task))) || !shell.retry(token)) return;
                     link.retries++;
                     record(s);
                     if (s.recorded) link.restored++;
@@ -652,16 +835,82 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
             });
         },count==0?16:count==1?24:count==2?35:48);
     }
+    private boolean sameLockApp(Drag s) throws Exception {
+        Shell.Focus f=shell.lockFocus();
+        return f!=null && s.task==f.task() && s.boundPage.equals(f.page())
+                && inputAllowed(s.startX,s.startY,true);
+    }
+
+    private boolean immediateBack(Drag s) {
+        try {
+            if(disposed || s.opened || s.rejected || !"none".equals(link.fault)
+                    || s.width!=size.x || s.height!=size.y)return false;
+            if(s.locked){
+                if(!sameLockApp(s))return false;
+            } else {
+                if(!inputAllowed(s.startX,s.startY) || expandedPanel()!=0)return false;
+                Shell.Focus focus=shell.eligibleFocus();
+                if(focus==null || (s.workspace && focus.surface()!=LauncherSurface.HOME)
+                        || !GestureRules.sameReleaseTarget(s.originalTask,s.task,focus.task(),
+                        s.startPage.equals(focus.page()),s.freeform==focus.freeform(),shell.force))return false;
+            }
+            if(injectBack==null || displayBack==null){
+                injectBack=InputManager.class.getMethod("injectInputEvent",InputEvent.class,int.class);
+                displayBack=KeyEvent.class.getMethod("setDisplayId",int.class);
+            }
+            long t=SystemClock.uptimeMillis();
+            KeyEvent down=new KeyEvent(t,t,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_BACK,0,0,
+                    KeyCharacterMap.VIRTUAL_KEYBOARD,0,KeyEvent.FLAG_FROM_SYSTEM|KeyEvent.FLAG_VIRTUAL_HARD_KEY,
+                    InputDevice.SOURCE_KEYBOARD);
+            displayBack.invoke(down,Display.DEFAULT_DISPLAY);
+            KeyEvent up=KeyEvent.changeAction(down,KeyEvent.ACTION_UP);
+            if(!(boolean)injectBack.invoke(im,down,0))return false;
+            return (boolean)injectBack.invoke(im,up,0);
+        } catch(ReflectiveOperationException | RuntimeException e){
+            android.util.Log.w("NativeBack","Immediate back unavailable",e);
+            return false;
+        } catch(Exception unavailable){return false;}
+    }
+
     private void end(Drag s,boolean commit) {
         if (owner!=s) {stale++;return;}
+        tones.stop();
         owner=null;
         link.quick.disarm(s.downTime);
         trigger=false;
         long now=SystemClock.uptimeMillis();
         link.active=false;
         decision=commit?"commit":"cancel";
+        if(s.workspace){
+            if(commit && immediateBack(s)){homeBack++;link.commits++;decision="homeBack";}
+            else {link.cancels++;decision="homePass";}
+            return;
+        }
+        if(s.overlay!=0){
+            if(commit && dismissPanel(s)){
+                if(s.overlay==GestureRules.CONTROLS)controlClosed++;else shadeClosed++;
+                link.commits++;decision="panelClosed";
+            }else{overlayCancelled++;link.cancels++;decision="panelCancel";}
+            return;
+        }
+        if(s.locked){
+            if(commit && immediateBack(s)){lockSent++;link.commits++;lockStatus="sent";}
+            else {lockDropped++;link.cancels++;lockStatus=commit?"changed":"cancel";}
+            return;
+        }
         if(pending==s) {
-            if(s.next.release(commit) && commit) {
+            if(s.next.release(commit,now) && commit) {
+                // No Shell session has been opened for this contact. Detach it
+                // before sending BACK so runOnIdle cannot replay the release.
+                if(shell.force){
+                    pending=null;
+                    if(immediateBack(s)){instantBack++;link.commits++;chain="instant";}
+                    else {instantDropped++;link.cancels++;chain="instantSkipped";}
+                    return;
+                }
+                handler.postAtTime(()->{
+                    if(pending==s && s.next.released) abandon(s,"releasedTargetGone");
+                },now+FollowUp.MAX_AGE);
                 early++;
                 chain="lifted";
             } else {
@@ -692,8 +941,11 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
                     }
                     // A queued release must not fall back to a delayed, global
                     // KEYCODE_BACK if the destination has disappeared.
+                    if(accept && s.freeform && !shell.sameFreeform(s.task,s.boundPage)) {
+                        accept=false;freeformLost++;chain="freeformLost";
+                    }
                     if(accept && ((s.next!=null && (shell.type()<0 || shell.eligibleTask()!=s.task))
-                            || (s.deferred() || shell.type()<0) && (!shell.unlocked()
+                            || (s.confirmFocus || s.deferred() || shell.type()<0) && (!shell.unlocked()
                             || !s.boundPage.equals(shell.currentPage(s.task))))) {
                         accept=false;
                         misses++;
@@ -704,7 +956,7 @@ final class EdgeInput implements BackPanelController.BackCallback, DisplayManage
                                 || !s.opening.target.equals(shell.currentPage(s.task)))) accept=false;
                         s.opening.release(accept);
                     }
-                    previous=shell.previous(s.task,now,accept);
+                    previous=s.freeform?null:shell.previous(s.task,now,accept);
                     shell.finish(s.x,s.y,s.side,accept);
                     if(accept) link.commits++; else link.cancels++;
                 }

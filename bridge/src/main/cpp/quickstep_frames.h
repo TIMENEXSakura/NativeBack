@@ -8,6 +8,28 @@ struct Packet {
     float x=0,y=0,dx=0,lift=0,shift=0,length=0,slop=0,pause=0;
 };
 static_assert(sizeof(Packet)==64);
+// Renderer inbox, protected by StockConsumer::inbox. When Home is busy,
+// coalesce only adjacent motion for this same edge/gesture. Preserve the
+// first movement, latest position and space for the release even if the
+// looper misses hundreds of frames. Never combine a pause with a drag.
+template<unsigned N>
+inline bool enqueueGesture(Packet (&queue)[N],unsigned& len,const Packet& p,int sideAction){
+    static_assert(N>=4);
+    const bool side=p.action==sideAction;
+    if(len>=2 && (side ? p.flags==MOVE : p.action==MOVE)){
+        auto same=[&](const Packet& q){
+            return p.action==q.action && p.down==q.down && p.flags==q.flags &&
+                    (!side || p.reserved==q.reserved);
+        };
+        if((side || len>=N-1) && same(queue[len-1]) && same(queue[len-2])){
+            queue[len-1]=p;
+            return true;
+        }
+    }
+    if(len==N)return false;
+    queue[len++]=p;
+    return true;
+}
 struct StreamFrames {
     static constexpr int N=32;
     Packet queue[N]{};

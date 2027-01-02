@@ -9,7 +9,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
-internal suspend fun readRuntime(context: Context): Int? {
+internal suspend fun readRuntime(context: Context, resumeAfterCrash: Boolean = false): Int? {
     if (BuildConfig.DEBUG) return null
     return withTimeoutOrNull(1400L) {
         suspendCancellableCoroutine<Int?> { done ->
@@ -22,6 +22,7 @@ internal suspend fun readRuntime(context: Context): Int? {
             }
             try {
                 val request = Intent(AppPolicy.MODULE + ".QUERY_STATUS").setPackage(AppPolicy.UI)
+                    .putExtra("resumeAfterCrash", resumeAfterCrash)
                     .addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY or Intent.FLAG_RECEIVER_FOREGROUND)
                 context.sendOrderedBroadcast(request, null, receiver, Handler(Looper.getMainLooper()), 0, null, null)
             } catch (_: RuntimeException) {
@@ -34,6 +35,14 @@ internal suspend fun readRuntime(context: Context): Int? {
 internal fun ModuleStatus.withFeatures(bits: Int?, forceRequested: Boolean, global: Boolean): ModuleStatus {
     if (bits == null) return if (warning || BuildConfig.DEBUG) this
         else ModuleStatus("模块已加载", "手势状态未确认，点按检查接管范围。", true)
+    val pausedBy = when (bits and RuntimeFlags.SAFE) {
+        RuntimeFlags.SAFE_UI -> "系统界面"
+        RuntimeFlags.SAFE_HOME -> "小米桌面"
+        RuntimeFlags.SAFE -> "系统界面和小米桌面"
+        else -> null
+    }
+    if (pausedBy != null) return ModuleStatus("安全模式 · 已暂停接管",
+        "${pausedBy}在 60 秒内连续崩溃两次。设置已保留，点按可恢复接管。", warning = true, safety = true)
     if (bits and RuntimeFlags.GESTURE == 0)
         return ModuleStatus("系统界面已加载", "手势接口尚未就绪，部分功能不可用。", true)
     if (bits and RuntimeFlags.SEPARATE != 0)

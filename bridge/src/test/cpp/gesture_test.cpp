@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <initializer_list>
 #include "drag_targets.h"
 namespace home {
 #include "quickstep_frames.h"
@@ -39,6 +40,38 @@ static void testQueue() {
     assert(q.superseded(frame(53, 54, MOVE)));
     q.clear();
     assert(!q.find(last) && !q.count && !q.owner);
+}
+
+static void testRendererBacklog() {
+    constexpr int sideAction=18;
+    for(int terminal:{UP,CANCEL}) for(int side:{0,1}) {
+        Packet q[48]{};
+        unsigned len=0;
+        auto push=[&](int phase,int at) {
+            Packet p=frame(101,at,sideAction,phase);
+            p.reserved=side;
+            return enqueueGesture(q,len,p,sideAction);
+        };
+        assert(push(DOWN,101));
+        for(int i=102;i<=15101;i++)assert(push(MOVE,i));
+        assert(push(terminal,15102));
+        assert(len==4 && q[0].flags==DOWN && q[1].time==102 && q[2].time==15101 &&
+                q[3].flags==terminal && q[3].time==15102);
+        assert(push(DOWN,16000) && len==5);
+    }
+    Packet q[8]{};
+    unsigned n=0;
+    for(int i=0;i<3;i++)assert(enqueueGesture(q,n,frame(2,i+2,sideAction,MOVE),sideAction));
+    assert(n==2);
+    for(int i=0;i<2;i++)assert(enqueueGesture(q,n,frame(5,i+5,sideAction,MOVE),sideAction));
+    assert(n==4 && q[1].down==2 && q[2].down==5);
+    auto flipped=frame(5,7,sideAction,MOVE);
+    flipped.reserved=1;
+    assert(enqueueGesture(q,n,flipped,sideAction) && n==5);
+    assert(enqueueGesture(q,n,frame(5,8,MOVE),sideAction));
+    assert(enqueueGesture(q,n,frame(5,9,MOVE,PAUSED),sideAction));
+    assert(enqueueGesture(q,n,frame(5,10,UP),sideAction) && n==8);
+    assert(!enqueueGesture(q,n,frame(9,11,DOWN),sideAction) && n==8);
 }
 
 static void testDrag() {
@@ -80,6 +113,7 @@ static void testDrag() {
 
 int main() {
     testQueue();
+    testRendererBacklog();
     testDrag();
     std::puts("NativeBack frame queue and drag tests passed.");
 }

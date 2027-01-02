@@ -29,11 +29,6 @@ final class VisualOptions {
     private static void refresh(SharedPreferences prefs) {
         try {active=read(prefs);}catch(RuntimeException ignored){}
     }
-    static final String ENABLED_AT="force_since";
-    static long enabledAt(){
-        try{return remote!=null ? remote.getLong(ENABLED_AT,0L) : 0L;}
-        catch(RuntimeException unavailable){return 0L;}
-    }
     static void attach(Entry module) {
         try {
             remote=module.getRemotePreferences(GestureStyle.GROUP);

@@ -12,16 +12,17 @@ import androidx.compose.ui.unit.dp
 import io.github.libxposed.service.HookedTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.preference.*
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.blur.Backdrop
 
-internal data class ModuleStatus(val title: String, val note: String, val warning: Boolean = false)
+internal data class ModuleStatus(val title: String, val note: String, val warning: Boolean = false,
+                                 val safety: Boolean = false)
 
 class SettingsActivity : MiuixScreen() {
     private val apps by lazy { AppList(this) }
     private val display by lazy { getSharedPreferences("display", MODE_PRIVATE) }
-    private var crashProtected by mutableStateOf(false)
     private val choices = listOf("仅测试页", "酷安和测试页", "所有应用")
     private val flags = listOf(
         Stage.TrialV4::class.java, Stage.VerifiedV4::class.java,
@@ -32,8 +33,6 @@ class SettingsActivity : MiuixScreen() {
     private val switches = mutableStateMapOf<Class<out Stage>, Boolean>()
 
     private fun readFlags() {
-        crashProtected = packageManager.getComponentEnabledSetting(ComponentName(this, Stage.ForceV8::class.java)) ==
-            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         flags.forEach { flag ->
             switches[flag] = packageManager.getComponentEnabledSetting(ComponentName(this, flag)) ==
                 PackageManager.COMPONENT_ENABLED_STATE_ENABLED
@@ -57,20 +56,7 @@ class SettingsActivity : MiuixScreen() {
         } catch (_: RuntimeException) {
             nativeApp.toast("未能保存设置")
         }
-        val wasExclusive = switches[Stage.VerifiedV4::class.java] == true && switches[Stage.ForceV8::class.java] == true
         readFlags()
-        if (!wasExclusive && switches[Stage.VerifiedV4::class.java] == true && switches[Stage.ForceV8::class.java] == true) {
-            val app = nativeApp
-            val stamp = System.currentTimeMillis()
-            app.worker.execute {
-                try {
-                    app.service?.getRemotePreferences(GestureStyle.GROUP)?.edit()
-                        ?.putLong(VisualOptions.ENABLED_AT, stamp)?.commit()
-                } catch (_: RuntimeException) {
-                    // A running SystemUI also timestamps each transition from off to on.
-                }
-            }
-        }
     }
 
     @Composable
@@ -105,15 +91,36 @@ class SettingsActivity : MiuixScreen() {
         apps.Load()
         val global = switches[Stage.VerifiedV4::class.java] == true
         val forceRequested = global && switches[Stage.ForceV8::class.java] == true
+        val recovery = remember { mutableStateOf(false) }
+        val scope = rememberCoroutineScope()
+        var restoring by remember { mutableStateOf(false) }
         LaunchedEffect(revision, global, forceRequested) {
             val base = withContext(Dispatchers.IO) { loadStatus() }
             val bits = readRuntime(applicationContext)
-            status = base.withFeatures(bits, forceRequested, global)
-            if (!BuildConfig.DEBUG && (bits == null || bits and RuntimeFlags.CONNECTED == 0 ||
+            if (bits != null || !status.safety) status = base.withFeatures(bits, forceRequested, global)
+            if (!BuildConfig.DEBUG && !status.safety && (bits == null || bits and RuntimeFlags.CONNECTED == 0 ||
                     forceRequested && bits and RuntimeFlags.FORCED == 0)) {
                 kotlinx.coroutines.delay(1200)
                 status = base.withFeatures(readRuntime(applicationContext), forceRequested, global)
             }
+        }
+        DecisionDialog(recovery, "恢复手势接管", "恢复", confirm = {
+            if (!restoring && status.safety) scope.launch {
+                restoring = true
+                try {
+                    readRuntime(applicationContext, resumeAfterCrash = true)
+                    for (attempt in 1..4) {
+                        kotlinx.coroutines.delay(400)
+                        val bits = readRuntime(applicationContext) ?: continue
+                        if (bits and RuntimeFlags.SAFE == 0 && bits and RuntimeFlags.GESTURE != 0) break
+                    }
+                    refreshState()
+                } finally {
+                    restoring = false
+                }
+            }
+        }) {
+            Hint("将按当前设置恢复手势，并重新计算崩溃次数。若问题仍在，可先到设置中关闭强制全局接管。")
         }
         var floating by remember { mutableStateOf(display.getBoolean("floating", true)) }
         val stack = rememberScreenStack("root")
@@ -127,10 +134,10 @@ class SettingsActivity : MiuixScreen() {
                     Section.SUPPORT.name -> SupportPage(back)
                     "root" -> MiuixHome(floating, extra) { section, bottom, backdrop, openSettings ->
                         when (section) {
-                            Section.APPS -> {
-                                val actual = if (crashProtected) ModuleStatus("已解除强制接管",
-                                    "检测到桌面连续崩溃，可在手势设置中重新开启。", true) else status
-                                apps.Show(bottom, actual, openSettings)
+                            Section.APPS -> apps.Show(bottom, status) {
+                                if (status.safety) {
+                                    if (!restoring) recovery.value = true
+                                } else openSettings()
                             }
                             Section.SETTINGS -> SettingsList(bottom, backdrop, floating, {
                                 floating = it
@@ -176,8 +183,7 @@ class SettingsActivity : MiuixScreen() {
                     )
                     Setting(Stage.ForceV8::class.java, "强制全局接管", when {
                         !global -> "接管范围选为所有应用后可用。"
-                        crashProtected -> "桌面连续崩溃，已自动关闭。"
-                        else -> "系统界面接管应用手势。桌面主页和小米多任务保留原生操作，桌面设置页仍由系统界面接管。桌面连续崩溃时自动解除。"
+                        else -> "系统界面统一接管左右侧滑。桌面主页和多任务保留底部上滑、停留与卡片操作。卡顿时等待，连续崩溃时暂停接管。"
                     }, global)
                     Setting(Stage.MirrorV4::class.java, "左右镜像", "从右侧返回时，页面向左偏移。")
                 }
@@ -196,7 +202,7 @@ class SettingsActivity : MiuixScreen() {
             }
             item {
                 Group("外观") {
-                    ArrowPreference(title = "返回球外观", summary = "黑白正反色、RGB、透明度、模糊与液态玻璃",
+                    ArrowPreference(title = "返回球外观", summary = "自动黑白、正反色、RGB、模糊与液态玻璃",
                         onClick = { extra(Section.APPEARANCE) })
                     SwitchPreference(title = "悬浮底栏", checked = floating, onCheckedChange = setFloating)
                     SwitchPreference(title = "桌面图标", checked = shortcut, onCheckedChange = { on ->

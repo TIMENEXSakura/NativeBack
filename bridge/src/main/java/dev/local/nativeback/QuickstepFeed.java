@@ -49,6 +49,7 @@ final class QuickstepFeed {
         try {
             QuickstepProgress p=progress;
             if(p==null || current==0) return;
+            if(bridge.guard.paused()){stop(current,true);return;}
             if(p.tick(SystemClock.uptimeMillis())) {
                 pauses++;bridge.pause(p);
                 if(overview!=null)overview.prepare();
@@ -78,7 +79,7 @@ final class QuickstepFeed {
     void event(MotionEvent e) {
         try {
             if(link.shell==null || eventDisplay==null || !"none".equals(link.fault)) return;
-            if(link.route.separate()) {
+            if(bridge.guard.paused() || link.route.separate()) {
                 if(current!=0)stop(current,true);
                 return;
             }

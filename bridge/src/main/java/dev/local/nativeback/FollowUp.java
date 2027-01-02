@@ -37,6 +37,7 @@ final class FollowUp {
     final long down;
     // Written on the input thread. Frozen before posting to the Shell executor.
     private boolean consumed;
+    private long releasedAt;
     boolean sampled,selected,released;
     float firstX,firstY,x,y;
     FollowUp(Previous previous,long down) {
@@ -48,13 +49,18 @@ final class FollowUp {
         this.x=x;this.y=y;this.selected=selected;
         return true;
     }
-    boolean release(boolean commit) {
+    boolean release(boolean commit) {return release(commit,down);}
+    boolean release(boolean commit,long now) {
         if(consumed || released || !sampled) return false;
-        released=true;
+        released=true;releasedAt=now;
         if(!commit) consumed=true;
         return true;
     }
-    boolean expired(long now) {return now<down || now-down>=MAX_AGE;}
+    // A queued, held contact can outlive the preceding transition. Only
+    // discard a *released* request if late delivery could replay a back.
+    boolean expired(long now) {
+        return now<down || released && (now<releasedAt || now-releasedAt>=MAX_AGE);
+    }
     boolean take(long foreground,long now) {
         if(consumed || !sampled) return false;
         consumed=true;
